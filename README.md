@@ -241,6 +241,9 @@ export function createSubscriptionExample(session: ClientSession): ClientSubscri
         subscription.subscriptionId
       );
     })
+    .on('create_failed', function (err) {
+      console.log('subscription could not be created', err);
+    })
     .on('keepalive', function () {
       console.log('keepalive');
     })
@@ -251,6 +254,17 @@ export function createSubscriptionExample(session: ClientSession): ClientSubscri
   return subscription;
 }
 
+```
+
+If the server rejects the subscription, `create_failed` is emitted instead of `started`, and
+pending as well as later `monitor()` / `monitorItems()` calls fail with an error.
+
+To wait until the subscription has been created, use `ClientSubscription.createP` (or the
+callback variant `ClientSubscription.create`). It resolves with the started subscription and
+rejects if the creation failed:
+
+```ts
+const subscription = await ClientSubscription.createP(session, { requestedPublishingInterval: 100 });
 ```
 
 #### register a monitored item

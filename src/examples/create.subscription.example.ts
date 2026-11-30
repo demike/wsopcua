@@ -19,6 +19,9 @@ export function createSubscriptionExample(session: ClientSession): ClientSubscri
         subscription.subscriptionId
       );
     })
+    .on('create_failed', function (err) {
+      console.log('subscription could not be created', err);
+    })
     .on('keepalive', function () {
       console.log('keepalive');
     })
