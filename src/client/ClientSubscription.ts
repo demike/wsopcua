@@ -34,6 +34,8 @@ import { DiagnosticInfo } from '../data-model';
 
 interface ClientSubscriptionEvents {
   started: (subscription_id: number) => void;
+  /** the CreateSubscription request failed; the subscription is unusable (state `'failed'`) */
+  create_failed: (err: Error) => void;
   terminated: () => void;
   item_added: (mi: MonitoredItemBase) => void;
   keepalive: () => void;
@@ -61,8 +63,9 @@ interface ClientSubscriptionEvents {
  *
  * events:
  *    "started",     callback(subscriptionId)  : the subscription has been initiated
+ *    "create_failed", callback(err)           : the subscription could not be created on the server
  *    "terminated"                             : the subscription has been deleted
- *    "error",                                 : the subscription has received an error
+ *    "internal_error", callback(err)          : the subscription has received an error
  *    "keepalive",                             : the subscription has received a keep alive message from the server
  *    "received_notifications",                : the subscription has received one or more notification
  */
@@ -70,7 +73,10 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
   protected hasTimedOut = false;
 
   protected _publishEngine: ClientSidePublishEngine;
+  /** the server-assigned id, or one of the states `'pending'`, `'failed'`, `'terminated'` */
   protected _subscriptionId: number | string;
+  /** the error of a failed CreateSubscription request (state `'failed'`) */
+  protected _createError?: Error;
   protected _publishingEnabled: boolean;
   protected _publishingInterval: number;
   protected lifetimeCount: number;
@@ -159,14 +165,90 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
 
     window.setImmediate(() => {
       this.__create_subscription((err) => {
-        if (!err) {
+        if (err) {
+          if (this._subscriptionId !== 'pending') {
+            // terminated while the request was in flight: 'terminated' has already been emitted
+            return;
+          }
+          this._subscriptionId = 'failed';
+          this._createError = err;
           window.setImmediate(() => {
             /**
-             * notify the observers that the subscription has now started
-             * @event started
+             * notify the observers that the subscription could not be created
+             * @event create_failed
+             * @param {Error} err the error
              */
-            this.emit('started', <number>this.subscriptionId);
+            this.emit('create_failed', err);
           });
+          return;
+        }
+        window.setImmediate(() => {
+          /**
+           * notify the observers that the subscription has now started
+           * @event started
+           */
+          this.emit('started', <number>this.subscriptionId);
+        });
+      });
+    });
+  }
+
+  /**
+   * Creates a subscription and calls back once it has been created on the server.
+   *
+   * @param session the session to create the subscription on
+   * @param options the subscription parameters
+   * @param callback called with the started subscription, or with the error if the creation failed
+   */
+  public static create(
+    session: ClientSession,
+    options: ICreateSubscriptionRequest,
+    callback: (err: Error | null, subscription?: ClientSubscription) => void
+  ): ClientSubscription {
+    assert('function' === typeof callback);
+    const subscription = new ClientSubscription(session, options);
+
+    const cleanup = () => {
+      subscription.off('started', onStarted);
+      subscription.off('create_failed', onFailed);
+      subscription.off('terminated', onTerminated);
+    };
+    const onStarted = () => {
+      cleanup();
+      callback(null, subscription);
+    };
+    const onFailed = (err: Error) => {
+      cleanup();
+      callback(err);
+    };
+    const onTerminated = () => {
+      cleanup();
+      callback(new Error('subscription has been terminated before it was created'));
+    };
+
+    subscription.on('started', onStarted);
+    subscription.on('create_failed', onFailed);
+    subscription.on('terminated', onTerminated);
+    return subscription;
+  }
+
+  /**
+   * Creates a subscription and resolves once it has been created on the server.
+   *
+   * @param session the session to create the subscription on
+   * @param options the subscription parameters
+   * @returns the started subscription; rejects if the creation failed
+   */
+  public static createP(
+    session: ClientSession,
+    options: ICreateSubscriptionRequest
+  ): Promise<ClientSubscription> {
+    return new Promise((res, rej) => {
+      ClientSubscription.create(session, options, (err, subscription) => {
+        if (err || !subscription) {
+          rej(err);
+        } else {
+          res(subscription);
         }
       });
     });
@@ -413,7 +495,7 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
         }
       );
     } else {
-      assert(this._subscriptionId === 'pending');
+      assert(this._subscriptionId === 'pending' || this._subscriptionId === 'failed');
       this._terminate_step2(callback);
     }
   }
@@ -454,15 +536,19 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
   protected _wait_for_subscription_to_be_ready(done: ErrorCallback) {
     const self = this;
 
-    let _watch_dog = 0;
-
     function wait_for_subscription_and_monitor() {
-      _watch_dog++;
-
       if (self._subscriptionId === 'pending') {
         // the subscriptionID is not yet known because the server hasn't replied yet
         // let postpone this call, a little bit, to let things happen
         window.setImmediate(wait_for_subscription_and_monitor);
+      } else if (self._subscriptionId === 'failed') {
+        // the subscription could not be created, it will never become ready
+        done(
+          new Error(
+            'subscription could not be created: ' + (self._createError?.message ?? 'unknown error'),
+            { cause: self._createError }
+          )
+        );
       } else if (self._subscriptionId === 'terminated') {
         // the subscription has been terminated in the meantime
         // this indicates a potential issue in the code using this api.

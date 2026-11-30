@@ -450,7 +450,7 @@ export class E2ETestControllerImpl implements E2ETestController {
       throw new Error('missing test session');
     }
 
-    const subscription = new ClientSubscription(
+    return ClientSubscription.createP(
       this.testSession,
       options || {
         requestedPublishingInterval: 100,
@@ -461,14 +461,6 @@ export class E2ETestControllerImpl implements E2ETestController {
         priority: 6,
       }
     );
-
-    return new Promise((resolve, reject) => {
-      const onStarted = () => {
-        subscription.off('started', onStarted);
-        resolve(subscription);
-      };
-      subscription.on('started', onStarted);
-    });
   }
 }
 
