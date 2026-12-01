@@ -752,6 +752,77 @@ describe('testing ClientWS_transport', function () {
   // a connect that is still waiting for the socket to open
   // -------------------------------------------------------------------------
 
+  it('should fail a connect whose socket does not open within the transport timeout', function () {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    transport.timeout = 100;
+    const spyOnSocketClosed = vi.fn();
+    transport.on('socket_closed', spyOnSocketClosed);
+    let socketWhenCalledBack: WebSocketMock | null | undefined;
+    const connectCallback = vi.fn(() => {
+      socketWhenCalledBack = (transport as any)._socket;
+    });
+    transport.connect(url, connectCallback);
+    const sock: WebSocketMock = (transport as any)._socket;
+
+    vi.advanceTimersByTime(99);
+    expect(connectCallback).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+
+    expect(connectCallback).toHaveBeenCalledTimes(1);
+    expect((connectCallback.mock.calls[0] as unknown[])[0]).toBeInstanceOf(Error);
+    expect(((connectCallback.mock.calls[0] as unknown[])[0] as Error).message).toBe(
+      'failed to connect: Timeout (100 ms) while opening the WebSocket to ' + url
+    );
+    // the client closes the socket itself, after detaching it ...
+    expect(sock.close).toHaveBeenCalledTimes(1);
+    expect(sock.close).toHaveBeenCalledWith(1000, 'OPC-UA: connection attempt timed out');
+    expect(sock.close.mock.invocationCallOrder[0]).toBeLessThan(
+      connectCallback.mock.invocationCallOrder[0]
+    );
+    expect(socketWhenCalledBack).toBeNull();
+    // ... so that close is not handled like a close by the server
+    expect(spyOnSocketClosed).not.toHaveBeenCalled();
+    expect(spyOnConnect).not.toHaveBeenCalled();
+    expect(spyOnClose).not.toHaveBeenCalled();
+    expect(spyOnConnectionBreak).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('should not time out a connect whose socket opens within the transport timeout', function () {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    transport.timeout = 100;
+    const connectCallback = vi.fn();
+    transport.connect(url, connectCallback);
+    const sock: WebSocketMock = (transport as any)._socket;
+
+    vi.advanceTimersByTime(50);
+    sock._open();
+    // past the connect timeout, but still within the HEL/ACK timeout started on open
+    vi.advanceTimersByTime(60);
+
+    expect(connectCallback).not.toHaveBeenCalled();
+    expect(sock.close).not.toHaveBeenCalled();
+    // only the HEL/ACK timer is left
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('should cancel the connect timeout when disconnect() is called while the socket is connecting', async function () {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    transport.timeout = 100;
+    const connectCallback = vi.fn();
+    transport.connect(url, connectCallback);
+
+    const disconnected = new Promise<void>((resolve) => transport.disconnect(resolve));
+    expect(vi.getTimerCount()).toBe(0);
+    await disconnected;
+
+    expect(connectCallback).toHaveBeenCalledTimes(1);
+    expect((connectCallback.mock.calls[0] as unknown[])[0]).toBeInstanceOf(Error);
+    expect(((connectCallback.mock.calls[0] as unknown[])[0] as Error).message).toMatch(
+      /failed to connect: Transport disconnected/
+    );
+  });
+
   it('should fail a connect whose socket is still connecting when disconnect() is called', async function () {
     const connectCallback = vi.fn();
     transport.connect(url, connectCallback);

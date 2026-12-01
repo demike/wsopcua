@@ -157,6 +157,7 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
   protected _sessions: ClientSession[];
   protected defaultSecureTokenLifetime: number;
   protected tokenRenewalInterval: number;
+  protected transportTimeout?: number;
   protected keepPendingSessionsOnDisconnect: boolean;
 
   protected _endpointUrl = '';
@@ -300,6 +301,12 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
     this.defaultSecureTokenLifetime = options.defaultSecureTokenLifetime || 600000;
     this.tokenRenewalInterval = options.tokenRenewalInterval || 0;
     assert(Number.isFinite(this.tokenRenewalInterval) && this.tokenRenewalInterval >= 0);
+    this.transportTimeout = options.transportTimeout;
+    assert(
+      this.transportTimeout === undefined ||
+        (Number.isFinite(this.transportTimeout) && this.transportTimeout > 0),
+      'transportTimeout must be a positive number of milliseconds'
+    );
     this.securityMode = options.securityMode || MessageSecurityMode.None;
 
     /**
@@ -379,6 +386,7 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
         securityMode: this.securityMode,
         securityPolicy: this.securityPolicy,
         connectionStrategy: this.connectionStrategy,
+        transportTimeout: this.transportTimeout,
         endpoint_must_exist: false,
         applicationName: appName,
         clientCertificateStore: this.clientCertificateStore,
@@ -836,6 +844,7 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
 
     const options = {
       connectionStrategy: params.connectionStrategy,
+      transportTimeout: params.transportTimeout,
       endpoint_must_exist: false,
       clientCertificateStore: params.clientCertificateStore,
       applicationName: params.applicationName,
@@ -1019,6 +1028,7 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
             //      objectFactory: this.objectFactory,
             connectionStrategy: this.connectionStrategy,
             tokenRenewalInterval: this.tokenRenewalInterval,
+            transportTimeout: this.transportTimeout,
           });
 
           this._secureChannel = secureChannel;
