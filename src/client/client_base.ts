@@ -8,7 +8,7 @@ import * as log from 'loglevel';
 import { map as async_map, series as async_series } from 'async';
 // import async_series from 'async-es/series';
 // import async_map from 'async-es/map';
-import { EventEmitter } from '../eventemitter';
+import { SafeEventEmitter } from '../eventemitter';
 import { coerceSecurityPolicy, SecurityPolicy } from '../secure-channel/security_policy';
 import { MessageSecurityMode } from '../secure-channel';
 import { once } from '../utils/once';
@@ -116,7 +116,7 @@ export interface OPCUAClientEvents {
 
 /**
  * @class OPCUAClientBase
- * @extends EventEmitter
+ * @extends SafeEventEmitter
  * @param options
  * @param options.defaultSecureTokenLifeTime {Number} default secure token lifetime in ms
  * @param [options.securityMode=MessageSecurityMode.None] {MessageSecurityMode} the default security mode.
@@ -130,7 +130,7 @@ export interface OPCUAClientEvents {
  *                                                  when disconnect is called
  * @constructor
  */
-export class OPCUAClientBase extends EventEmitter<OPCUAClientEvents> {
+export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
   endpoint: any;
   protected clientCertificateStore: CertificateStore;
   /**

@@ -3,7 +3,7 @@
  * @module opcua.client
  */
 
-import { EventEmitter } from '../eventemitter';
+import { SafeEventEmitter } from '../eventemitter';
 import { assert } from '../assert';
 import { MonitoredItemBase } from './MonitoredItemBase';
 import { ClientSubscription } from '../client/ClientSubscription';
@@ -29,7 +29,7 @@ export interface MonitoredItemGroupEvents {
 /**
  * ClientMonitoredItemGroup
  * @class ClientMonitoredItemGroup
- * @extends EventEmitter
+ * @extends SafeEventEmitter
  *
  * @param subscription              {ClientSubscription}
  * @param itemsToMonitor             {Array<ReadValueId>}
@@ -47,7 +47,7 @@ export interface MonitoredItemGroupEvents {
  *
  *  note: this.monitoringMode = subscription_service.MonitoringMode.Reporting;
  */
-export class MonitoredItemGroup extends EventEmitter<MonitoredItemGroupEvents> {
+export class MonitoredItemGroup extends SafeEventEmitter<MonitoredItemGroupEvents> {
   protected _monitoredItems: MonitoredItemBase[];
   protected _subscription: ClientSubscription;
   protected _timestampsToReturn: TimestampsToReturn;
@@ -163,11 +163,7 @@ export class MonitoredItemGroup extends EventEmitter<MonitoredItemGroupEvents> {
          * @param value
          * @param index
          */
-        try {
-          this.emit('changed', monitoredItem, dataValue, index);
-        } catch (err) {
-          console.log(err);
-        }
+        this.emit('changed', monitoredItem, dataValue, index);
       });
     });
 

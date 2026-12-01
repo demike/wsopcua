@@ -1,6 +1,6 @@
 import { assert } from '../../assert';
 import { NodeId, StatusCode } from '../../basic-types';
-import { EventEmitter } from '../../eventemitter';
+import { SafeEventEmitter } from '../../eventemitter';
 import { resolveNodeId } from '../../nodeid';
 import { lowerFirstLetter } from '../../utils';
 import { Variant } from '../../variant';
@@ -37,7 +37,7 @@ export interface ClientAlarmEvents {
 /**
  * describes a OPCUA Alarm as seen in the client side
  */
-export class ClientAlarm extends EventEmitter<ClientAlarmEvents> {
+export class ClientAlarm extends SafeEventEmitter<ClientAlarmEvents> {
   public conditionId: NodeId;
   public eventType: NodeId;
   public eventId: Uint8Array;

@@ -2,7 +2,7 @@
 /**
  * @module opcua.client
  */
-import { EventEmitter } from '../eventemitter';
+import { SafeEventEmitter } from '../eventemitter';
 import { assert } from '../assert';
 import { resolveNodeId, coerceNodeId, NodeId } from '../nodeid/nodeid';
 import { OPCUAClientBase, OpcUaResponse, ErrorCallback, ResponseCallback } from './client_base';
@@ -133,7 +133,7 @@ export interface ClientSessionEvent {
  * @param client {OPCUAClient}
  * @constructor
  */
-export class ClientSession extends EventEmitter<ClientSessionEvent> {
+export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
   get client() {
     return this._client;
   }

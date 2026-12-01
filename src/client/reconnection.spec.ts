@@ -123,7 +123,11 @@ describe('session_restored event', function () {
     vi.spyOn(client as any, '_activateSession').mockImplementation((...args: any[]) =>
       (args[2] as Cb)(null)
     );
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // ClientSession re-throws listener errors in a microtask; capture it instead of failing the run
+    const tasks: VoidFunction[] = [];
+    const queueMicrotask = vi
+      .spyOn(globalThis, 'queueMicrotask')
+      .mockImplementation((task) => tasks.push(task) && undefined);
 
     const listenerError = new Error('listener failure');
     session.on('session_restored', () => {
@@ -134,12 +138,10 @@ describe('session_restored event', function () {
       const err = await repair(client, session);
 
       expect(err).toBeFalsy();
-      expect(consoleError).toHaveBeenCalledWith(
-        'session_restored listener has thrown',
-        listenerError
-      );
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toThrow(listenerError);
     } finally {
-      consoleError.mockRestore();
+      queueMicrotask.mockRestore();
     }
   });
 });
