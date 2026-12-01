@@ -15,6 +15,9 @@ import { CreateMonitoredItemsResponse } from '../generated/CreateMonitoredItemsR
 import { ICreateSubscriptionRequest } from '../generated/CreateSubscriptionRequest';
 import { CreateSubscriptionResponse } from '../generated/CreateSubscriptionResponse';
 import { PublishResponse } from '../generated/PublishResponse';
+import { ActivateSessionRequest } from '../generated/ActivateSessionRequest';
+import { CreateSessionRequest } from '../generated/CreateSessionRequest';
+import { CloseSessionRequest } from '../generated/CloseSessionRequest';
 import { IPublishRequest } from '../generated/PublishRequest';
 import { IRepublishRequest } from '../generated/RepublishRequest';
 import { RepublishResponse } from '../generated/RepublishResponse';
@@ -1376,13 +1379,11 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
       /* istanbul ignore next */
       if (err) {
         // let intercept interesting error message
-        if (err.message.match(/BadSessionClosed/)) {
-          // the session has been closed by Server
-          // probably due to timeout issue
-          // let's print some statistics
+        if (err.message.match(/BadSessionClosed|BadSessionIdInvalid/)) {
+          // the server has ended the session (shutdown, restart, timeout, ...)
           const now = new Date();
           if (doDebug) {
-            debugLog(' server send BadSessionClosed !');
+            debugLog(' server ended the session: ' + err.message);
             debugLog(' request was               ', request.toString());
             debugLog(' timeout.................. ' + this._timeout);
             debugLog(
@@ -1396,13 +1397,7 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
                 (<any>now - this.lastResponseReceivedTime)
             );
           }
-          // xxx  DO NOT TERMINATE SESSION, as we will need a publishEngine when we reconnect self._terminatePublishEngine();
-
-          /**
-           * @event session_closed
-           * send when the session has been closed by the server ( probably  due to inactivity and timeout)
-           */
-          this.emitCloseEvent(StatusCodes.BadSessionClosed);
+          // the session is restored, not closed: see performMessageTransaction
         }
         return callback(err, response);
       }
@@ -1960,6 +1955,9 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
 
       /* istanbul ignore next */
       if (err || !response) {
+        if (err) {
+          this._detect_session_ended_by_server(request, err);
+        }
         return callback(err, response as T);
       }
 
@@ -1973,9 +1971,29 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
             ' request was ' +
             request.constructor.name
         );
+        this._detect_session_ended_by_server(request, err);
       }
       callback(err, response as T);
     });
+  }
+
+  /**
+   * a request failing with Bad_SessionClosed or Bad_SessionIdInvalid shows that the server has
+   * ended the session (shutdown, restart, timeout, ...). The session is not closed but restored
+   * (OPC UA Part 4 §6.7), keeping its publish engine and subscriptions for the restored session.
+   * The session management requests are left out: they run as part of that very restoration.
+   *
+   * See documentation/adr/0002-server-ended-sessions-are-restored.md
+   */
+  protected _detect_session_ended_by_server(request: unknown, err: Error) {
+    if (
+      /BadSessionClosed|BadSessionIdInvalid/.test(err.message) &&
+      !(request instanceof ActivateSessionRequest) &&
+      !(request instanceof CreateSessionRequest) &&
+      !(request instanceof CloseSessionRequest)
+    ) {
+      this._client?._on_session_ended_by_server(this);
+    }
   }
 
   /**

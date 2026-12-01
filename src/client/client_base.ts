@@ -808,6 +808,15 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
     callback();
   }
 
+  /**
+   * @internal
+   * a request has shown that the server ended the session (Bad_SessionClosed,
+   * Bad_SessionIdInvalid). Override me: OPCUAClient restores the session.
+   */
+  public _on_session_ended_by_server(_session: ClientSession): void {
+    // override me !
+  }
+
   protected _addSession(session: ClientSession) {
     assert(!session.client || session.client === this);
     assert(this._sessions.indexOf(session) < 0, 'session already added');
@@ -1238,25 +1247,33 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
               }
               return;
             } else {
-              client._state = 'connected';
-              /**
-               * @event connection_reestablished
-               *        send when the connection is reestablished after a connection break
-               */
-              client.emit('connection_reestablished');
-
-              // now delegate to upper class the
-              if (client._on_connection_reestablished) {
-                assert('function' === typeof client._on_connection_reestablished);
-                client._on_connection_reestablished((err2) => {
-                  if (err2) {
-                    debugLog('connection_reestablished has failed');
-                    client._disconnect(err2, () => {
-                      // xx callback(err);
-                    });
-                  }
-                });
-              }
+              const reestablishedChannel = client._secureChannel;
+              // the sessions are repaired first: the connection counts as re-established, and
+              // the application is told so, once its sessions can be used again
+              client._on_connection_reestablished((err2) => {
+                if (err2) {
+                  debugLog('connection_reestablished has failed');
+                  client._disconnect(err2, () => {
+                    // xx callback(err);
+                  });
+                  return;
+                }
+                // a disconnect() or another connection loss during the repair takes precedence
+                if (
+                  client._disconnecting ||
+                  client._state !== 'reconnecting' ||
+                  client._secureChannel !== reestablishedChannel
+                ) {
+                  return;
+                }
+                client._state = 'connected';
+                /**
+                 * @event connection_reestablished
+                 *        send when the connection is reestablished after a connection break,
+                 *        once the sessions have been repaired
+                 */
+                client.emit('connection_reestablished');
+              });
             }
           })
         );

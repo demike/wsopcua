@@ -112,16 +112,45 @@ describe('OPCUAClient connection state', () => {
     expect(client.state).toBe('disconnected');
   });
 
-  it('is reconnecting after a connection loss and connected once the connection is back', async () => {
+  it('is reconnecting until the connection is back and its sessions are repaired', async () => {
     const f = await makeConnectedClient();
-    vi.spyOn(f.client as any, '_on_connection_reestablished').mockImplementation(() => undefined);
+    let sessionsRepaired!: (err?: Error | null) => void;
+    vi.spyOn(f.client as any, '_on_connection_reestablished').mockImplementation(
+      (...args: any[]) => (sessionsRepaired = args[0])
+    );
+    const reestablished = vi.fn();
+    f.client.on('connection_reestablished', reestablished);
 
     f.channel.emit('close', new Error('connection break'));
-
     expect(f.client.state).toBe('reconnecting');
     expect(f.client.connected).toBe(false);
+
     (await f.recreate)(null);
+    // the channel is back, the sessions are still being repaired
+    expect(f.client.state).toBe('reconnecting');
+    expect(reestablished).not.toHaveBeenCalled();
+
+    sessionsRepaired(null);
     expect(f.client.state).toBe('connected');
+    expect(reestablished).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not report the connection as re-established when disconnect() ran during the repair', async () => {
+    const f = await makeConnectedClient({ keepPendingSessionsOnDisconnect: true });
+    let sessionsRepaired!: (err?: Error | null) => void;
+    vi.spyOn(f.client as any, '_on_connection_reestablished').mockImplementation(
+      (...args: any[]) => (sessionsRepaired = args[0])
+    );
+    const reestablished = vi.fn();
+    f.client.on('connection_reestablished', reestablished);
+
+    f.channel.emit('close', new Error('connection break'));
+    (await f.recreate)(null);
+    await f.client.disconnectP();
+    sessionsRepaired(null);
+
+    expect(f.client.state).toBe('disconnected');
+    expect(reestablished).not.toHaveBeenCalled();
   });
 
   it('emits close without an error and is disconnected after disconnect()', async () => {
