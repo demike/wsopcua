@@ -86,6 +86,32 @@ describe('testing ExpandedNodeId', function () {
     expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;ns=3;i=10');
   });
 
+  it('ExpandedNodeId#toString should zero-pad OPAQUE bytes below 0x10', function () {
+    const exNodeId = new ExpandedNodeId(
+      NodeIdType.ByteString,
+      new Uint8Array([0x01, 0x41, 0xff]),
+      2
+    );
+    expect(exNodeId.toString()).toBe('ns=2;b=0141ff');
+    expect(coerceExpandedNodeId(exNodeId.toString()).value).toEqual(
+      new Uint8Array([0x01, 0x41, 0xff])
+    );
+  });
+
+  it('coerceExpandedNodeId should round trip an OPAQUE ExpandedNodeId with nsu and svr', function () {
+    const bytes = new Uint8Array([0x00, 0x01, 0x0f, 0x10, 0xff]);
+    const exNodeId = new ExpandedNodeId(NodeIdType.ByteString, bytes, 3, 'testuri', 2);
+    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;ns=3;b=00010f10ff');
+
+    const coerced = coerceExpandedNodeId(exNodeId.toString());
+    expect(coerced.identifierType).toBe(NodeIdType.ByteString);
+    expect(coerced.namespace).toBe(3);
+    expect(coerced.namespaceUri).toBe('testuri');
+    expect(coerced.serverIndex).toBe(2);
+    expect(coerced.value).toEqual(bytes);
+    expect(coerced.toString()).toBe(exNodeId.toString());
+  });
+
   [
     'ns=urn:engel:foo;s=myid',
     'ns=-1;s=myId',

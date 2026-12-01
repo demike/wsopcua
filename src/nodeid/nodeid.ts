@@ -6,6 +6,9 @@ import * as constants from '../constants';
 import { isEqual } from '../utils';
 import { NodeIdType } from '../generated/NodeIdType';
 
+// toString() renders a null ByteString identifier as 'b=<null>'
+const NULL_BYTESTRING_LITERAL = '<null>';
+
 export class NodeId {
   static readonly NullNodeId: Readonly<NodeId> = new NodeId(NodeIdType.Numeric, 0);
   public identifierType: NodeIdType;
@@ -118,10 +121,12 @@ export class NodeId {
           valueStr =
             'b=' +
             Array.prototype.map
-              .call(new Uint8Array(this.value as Uint8Array), (x: any) => x.toString(16).slice(-2))
+              .call(new Uint8Array(this.value as Uint8Array), (x: number) =>
+                x.toString(16).padStart(2, '0')
+              )
               .join('');
         } else {
-          valueStr = 'b=<null>';
+          valueStr = 'b=' + NULL_BYTESTRING_LITERAL;
         }
         break;
     }
@@ -387,6 +392,11 @@ export function from_hex(str: string): Uint8Array {
   return buf;
 }
 
+function parseByteStringIdentifier(str: string): Uint8Array | undefined {
+  // keep a null identifier null instead of hex-decoding the literal '<null>'
+  return str === NULL_BYTESTRING_LITERAL ? undefined : from_hex(str);
+}
+
 const rege_ns_i = /ns=([0-9]+);i=([0-9]+)/;
 const rege_ns_s = /ns=([0-9]+);s=(.*)/;
 const rege_ns_b = /ns=([0-9]+);b=(.*)/;
@@ -447,7 +457,7 @@ export function coerceNodeId(
     } else if (two_first === 'b=') {
       identifierType = NodeIdType.ByteString;
 
-      value = from_hex(value.substring(2));
+      value = parseByteStringIdentifier(value.substring(2));
     } else if (two_first === 'g=') {
       identifierType = NodeIdType.Guid;
       value = normalizeGuid(value.substring(2));
@@ -465,7 +475,7 @@ export function coerceNodeId(
     } else if ((matches = rege_ns_b.exec(value)) !== null) {
       identifierType = NodeIdType.ByteString;
       namespace = parseInt(matches[1], 10);
-      value = from_hex(matches[2]);
+      value = parseByteStringIdentifier(matches[2]);
     } else if ((matches = rege_ns_g.exec(value)) !== null) {
       identifierType = NodeIdType.Guid;
       namespace = parseInt(matches[1], 10);
