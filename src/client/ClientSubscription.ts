@@ -46,6 +46,16 @@ interface ClientSubscriptionEvents {
 }
 
 /**
+ * the lifecycle state of a {@link ClientSubscription}
+ *
+ * - `'pending'`: the CreateSubscription request has not been answered yet
+ * - `'active'`: the subscription exists on the server
+ * - `'failed'`: the CreateSubscription request failed, the subscription is unusable
+ * - `'terminated'`: the subscription has been terminated
+ */
+export type ClientSubscriptionState = 'pending' | 'active' | 'failed' | 'terminated';
+
+/**
  * a object to manage a subscription on the client side.
  *
  * @class ClientSubscription
@@ -73,8 +83,9 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
   protected hasTimedOut = false;
 
   protected _publishEngine: ClientSidePublishEngine;
-  /** the server-assigned id, or one of the states `'pending'`, `'failed'`, `'terminated'` */
-  protected _subscriptionId: number | string;
+  protected _state: ClientSubscriptionState;
+  /** the server-assigned id; set once the subscription has been created on the server */
+  protected _subscriptionId?: number;
   /** the error of a failed CreateSubscription request (state `'failed'`) */
   protected _createError?: Error;
   protected _publishingEnabled: boolean;
@@ -101,8 +112,19 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
     return this._publishEngine.session;
   }
 
-  public get subscriptionId() {
+  /**
+   * the server-assigned subscription id.
+   *
+   * `undefined` until the subscription has been created on the server (and if its creation
+   * failed). It does not change when the subscription is terminated; use {@link state} for that.
+   */
+  public get subscriptionId(): number | undefined {
     return this._subscriptionId;
+  }
+
+  /** the lifecycle state of the subscription */
+  public get state(): ClientSubscriptionState {
+    return this._state;
   }
 
   public get timeoutHint() {
@@ -147,7 +169,7 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
     this._publishingEnabled = options.publishingEnabled;
     this.priority = options.priority;
 
-    this._subscriptionId = 'pending';
+    this._state = 'pending';
     this._lastSequenceNumber = -1;
 
     this._next_client_handle = 0;
@@ -166,11 +188,11 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
     window.setImmediate(() => {
       this.__create_subscription((err) => {
         if (err) {
-          if (this._subscriptionId !== 'pending') {
+          if (this._state !== 'pending') {
             // terminated while the request was in flight: 'terminated' has already been emitted
             return;
           }
-          this._subscriptionId = 'failed';
+          this._state = 'failed';
           this._createError = err;
           window.setImmediate(() => {
             /**
@@ -278,7 +300,14 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
           return callback(err);
         }
       } else {
+        if (this._state === 'terminated') {
+          // terminated while the request was in flight: the server has created a subscription
+          // nobody is going to use, so delete it again instead of bringing this one back to life
+          session.deleteSubscriptions({ subscriptionIds: [response.subscriptionId] }, () => {});
+          return callback(new Error('subscription has been terminated before it was created'));
+        }
         this._subscriptionId = response.subscriptionId;
+        this._state = 'active';
         this._publishingInterval = response.revisedPublishingInterval;
         this.lifetimeCount = response.revisedLifetimeCount;
         this.maxKeepAliveCount = response.revisedMaxKeepAliveCount;
@@ -452,7 +481,7 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
        * notify the observers tha the client subscription has terminated
        * @event  terminated
        */
-      this._subscriptionId = 'terminated';
+      this._state = 'terminated';
       this.emit('terminated');
       callback();
     });
@@ -466,13 +495,13 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
   public terminate(callback: ErrorCallback) {
     assert('function' === typeof callback, 'expecting a callback function');
 
-    if (this._subscriptionId === 'terminated') {
+    if (this._state === 'terminated') {
       // already terminated... just ignore
       return callback(new Error('Already Terminated'));
     }
 
-    if (Number.isFinite(this._subscriptionId)) {
-      this._publishEngine.unregisterSubscription(this._subscriptionId);
+    if (this._state === 'active') {
+      this._publishEngine.unregisterSubscription(<number>this._subscriptionId);
 
       if (!this.session) {
         return this._terminate_step2(callback);
@@ -495,7 +524,10 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
         }
       );
     } else {
-      assert(this._subscriptionId === 'pending' || this._subscriptionId === 'failed');
+      assert(this._state === 'pending' || this._state === 'failed');
+      // mark it right away: a CreateSubscription response that arrives before the deferred
+      // 'terminated' event must not bring the subscription back to life
+      this._state = 'terminated';
       this._terminate_step2(callback);
     }
   }
@@ -537,11 +569,11 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
     const self = this;
 
     function wait_for_subscription_and_monitor() {
-      if (self._subscriptionId === 'pending') {
+      if (self._state === 'pending') {
         // the subscriptionID is not yet known because the server hasn't replied yet
         // let postpone this call, a little bit, to let things happen
         window.setImmediate(wait_for_subscription_and_monitor);
-      } else if (self._subscriptionId === 'failed') {
+      } else if (self._state === 'failed') {
         // the subscription could not be created, it will never become ready
         done(
           new Error(
@@ -549,7 +581,7 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
             { cause: self._createError }
           )
         );
-      } else if (self._subscriptionId === 'terminated') {
+      } else if (self._state === 'terminated') {
         // the subscription has been terminated in the meantime
         // this indicates a potential issue in the code using this api.
         if ('function' === typeof done) {
@@ -795,7 +827,7 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
   }
 
   public isActive(): boolean {
-    return typeof this._subscriptionId !== 'string';
+    return this._state === 'active';
   }
 
   protected _remove(monitoredItem: MonitoredItemBase) {
@@ -890,7 +922,7 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
     this.session._deleteMonitoredItemsOnServer(
       {
         requestHeader,
-        subscriptionId: <number>this.subscriptionId,
+        subscriptionId: this.subscriptionId,
         monitoredItemIds,
       },
       (err) => callback(err)
@@ -941,7 +973,7 @@ export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
 
     const monitoredItems_old = this.monitoredItems;
 
-    this._publishEngine.unregisterSubscription(this._subscriptionId);
+    this._publishEngine.unregisterSubscription(<number>this._subscriptionId);
 
     series(
       [

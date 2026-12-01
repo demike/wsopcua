@@ -49,6 +49,7 @@ function makeFixture(itemCount: number): Fixture {
   const subscription = Object.create(ClientSubscription.prototype) as ClientSubscription;
   (subscription as any)._publishEngine = engine;
   (subscription as any)._subscriptionId = SUBSCRIPTION_ID;
+  (subscription as any)._state = 'active';
   (subscription as any).monitoredItems = {};
   (engine as any).subscriptionMap = { [SUBSCRIPTION_ID]: subscription };
 

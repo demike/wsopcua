@@ -288,7 +288,7 @@ export class ClientSidePublishEngine {
 
     assert(arguments.length === 1);
     assert(Number.isFinite(subscription.subscriptionId));
-    assert(!this.subscriptionMap.hasOwnProperty(subscription.subscriptionId)); // already registered ?
+    assert(!this.subscriptionMap.hasOwnProperty(subscription.subscriptionId as number)); // already registered ?
     assert('function' === typeof subscription.onNotificationMessage);
     assert(Number.isFinite(subscription.timeoutHint));
 
