@@ -104,6 +104,7 @@ export { MonitoredItem } from './client/MonitoredItem';
 
 export { ClientSession } from './client/client_session';
 export { ClientSubscription } from './client/ClientSubscription';
+export type { ClientSubscriptionState } from './client/ClientSubscription';
 
 export { readUAAnalogItem, perform_findServers } from './client/client_utils';
 // module.exports.client_utils = require("node-opcua-client/src/client_utils");

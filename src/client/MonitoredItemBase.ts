@@ -128,7 +128,7 @@ export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
   }
 
   protected _prepare_for_monitoring(): subscription_service.MonitoredItemCreateRequest | Error {
-    assert(this._subscription.subscriptionId !== 'pending');
+    assert(this._subscription.state !== 'pending');
     assert(!this._monitoringParameters.clientHandle, 'should not have a client handle yet');
     this._monitoringParameters.clientHandle = this._subscription.nextClientHandle();
     assert(
@@ -187,7 +187,7 @@ export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
   }
 
   protected _after_create(monitoredItemResult: MonitoredItemCreateResult) {
-    this._statusCode = monitoredItemResult.statusCode || (StatusCodes.Good);
+    this._statusCode = monitoredItemResult.statusCode || StatusCodes.Good;
     /* istanbul ignore else */
     if (monitoredItemResult.statusCode === StatusCodes.Good) {
       this.result = monitoredItemResult;
@@ -220,7 +220,11 @@ export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
     monitoredItems: MonitoredItemBase[],
     done: ErrorCallback
   ) {
-    assert('function' === typeof done && typeof subscription.subscriptionId === 'number');
+    assert('function' === typeof done);
+    if (!subscription.isActive()) {
+      // e.g. the subscription has been terminated while the monitor request was waiting for it
+      return done(new Error('cannot monitor items: the subscription is ' + subscription.state));
+    }
     const itemsToCreate: subscription_service.MonitoredItemCreateRequest[] = [];
     for (let i = 0; i < monitoredItems.length; i++) {
       const monitoredItem = monitoredItems[i];
@@ -234,16 +238,8 @@ export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
       itemsToCreate.push(itemToCreate);
     }
 
-    if (typeof subscription.subscriptionId === 'string') {
-      // subscription either pending or terminated
-      throw new Error(
-        'subscription either pending or terminated - subscription.subscriptionId: ' +
-          subscription.subscriptionId
-      );
-    }
-
     const createMonitorItemsRequest = new subscription_service.CreateMonitoredItemsRequest({
-      subscriptionId: subscription.subscriptionId,
+      subscriptionId: <number>subscription.subscriptionId,
       timestampsToReturn: timestampsToReturn,
       itemsToCreate: itemsToCreate,
     });
@@ -320,7 +316,7 @@ export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
     }) as number[];
 
     const setMonitoringModeRequest: ISetMonitoringModeRequest = {
-      subscriptionId: <number>subscription.subscriptionId,
+      subscriptionId: subscription.subscriptionId,
       monitoringMode: monitoringMode,
       monitoredItemIds: monitoredItemIds,
     };
