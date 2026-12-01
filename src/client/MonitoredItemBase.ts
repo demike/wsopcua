@@ -3,7 +3,7 @@
  * @module opcua.client
  */
 
-import { EventEmitter } from '../eventemitter';
+import { SafeEventEmitter } from '../eventemitter';
 import { StatusCodes } from '../constants';
 import { assert } from '../assert';
 
@@ -39,7 +39,7 @@ export interface MonitoredItemEvents {
 // import {MonitoredItemsModifyRequest} from '../generated/MonitoredItemsModifyRequest';
 const MonitoredItemModifyRequest = subscription_service.MonitoredItemModifyRequest;
 
-export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
+export class MonitoredItemBase extends SafeEventEmitter<MonitoredItemEvents> {
   protected _itemToMonitor: read_service.ReadValueId;
   protected _monitoringParameters: MonitoringParameters;
   protected _subscription: ClientSubscription;
@@ -94,15 +94,7 @@ export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
      * @event changed
      * @param value
      */
-    try {
-      this.emit('changed', value);
-    } catch (err) {
-      console.log(
-        "Exception raised inside the event handler called by ClientMonitoredItem.on('change')",
-        err
-      );
-      console.log('Please verify the application using this node-opcua client');
-    }
+    this.emit('changed', value);
   }
 
   /**
@@ -116,15 +108,7 @@ export class MonitoredItemBase extends EventEmitter<MonitoredItemEvents> {
      * @event changed
      * @param value
      */
-    try {
-      this.emit('changed', eventFields);
-    } catch (err) {
-      debugLog(
-        "Exception raised inside the event handler called by ClientMonitoredItem.on('change')",
-        err
-      );
-      debugLog('Please verify the application using this node-opcua client');
-    }
+    this.emit('changed', eventFields);
   }
 
   protected _prepare_for_monitoring(): subscription_service.MonitoredItemCreateRequest | Error {

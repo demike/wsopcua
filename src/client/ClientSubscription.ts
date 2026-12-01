@@ -3,7 +3,7 @@
  * @module opcua.client
  */
 
-import { EventEmitter } from '../eventemitter';
+import { SafeEventEmitter } from '../eventemitter';
 import { StatusCodes } from '../constants';
 import { assert } from '../assert';
 
@@ -59,7 +59,7 @@ export type ClientSubscriptionState = 'pending' | 'active' | 'failed' | 'termina
  * a object to manage a subscription on the client side.
  *
  * @class ClientSubscription
- * @extends EventEmitter
+ * @extends SafeEventEmitter
  *
  * @param session
  * @param options {Object}
@@ -79,7 +79,7 @@ export type ClientSubscriptionState = 'pending' | 'active' | 'failed' | 'termina
  *    "keepalive",                             : the subscription has received a keep alive message from the server
  *    "received_notifications",                : the subscription has received one or more notification
  */
-export class ClientSubscription extends EventEmitter<ClientSubscriptionEvents> {
+export class ClientSubscription extends SafeEventEmitter<ClientSubscriptionEvents> {
   protected hasTimedOut = false;
 
   protected _publishEngine: ClientSidePublishEngine;

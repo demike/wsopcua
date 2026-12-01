@@ -333,12 +333,9 @@ export function repair_client_session(
       if (doDebug) {
         debugLog('session has been restored', session.sessionId?.toString());
       }
-      try {
-        session.emit('session_restored');
-      } catch (listenerErr) {
-        // a throwing listener must not keep the reconnection from completing
-        console.error('session_restored listener has thrown', listenerErr);
-      }
+      // a throwing listener cannot keep the reconnection from completing: ClientSession is a
+      // SafeEventEmitter, which reports listener errors asynchronously
+      session.emit('session_restored');
     }
     callback(err);
   });

@@ -154,7 +154,7 @@ export class EventEmitter<EventTypesMap extends { [evtName: string]: any }> {
         this.removeListener(event, listeners.fn, true);
       }
 
-      listeners.fn(...message);
+      this.callListener(listeners.fn, message);
       return true;
     } else {
       const length = listeners.length;
@@ -163,11 +163,19 @@ export class EventEmitter<EventTypesMap extends { [evtName: string]: any }> {
         if (listeners[i].once) {
           this.removeListener(event, listeners[i].fn, true);
         }
-        listeners[i].fn(...message);
+        this.callListener(listeners[i].fn, message);
       }
     }
 
     return true;
+  }
+
+  /**
+   * Calls a single listener. An exception thrown by the listener propagates out of `emit()`.
+   * @see SafeEventEmitter
+   */
+  protected callListener(fn: Function, args: unknown[]): void {
+    fn(...args);
   }
 
   /**
@@ -357,3 +365,28 @@ export interface EventEmitter<EventTypesMap extends { [evtName: string]: any }> 
 }
 // eslint-disable-next-line @typescript-eslint/unbound-method
 EventEmitter.prototype.off = EventEmitter.prototype.removeListener;
+
+/**
+ * An {@link EventEmitter} whose listeners cannot break the code that emits the event.
+ *
+ * Used for the emitters application code subscribes to (client, session, subscription,
+ * monitored items, alarms). An exception thrown by a listener is caught, the remaining
+ * listeners are still called, and `emit()` returns normally. The exception is then re-thrown
+ * in a microtask, so it is still reported as an uncaught error (devtools, `window.onerror`,
+ * error monitoring, test runners) instead of being swallowed.
+ *
+ * See documentation/adr/0001-safe-listeners-on-public-emitters.md
+ */
+export class SafeEventEmitter<
+  EventTypesMap extends { [evtName: string]: any }
+> extends EventEmitter<EventTypesMap> {
+  protected override callListener(fn: Function, args: unknown[]): void {
+    try {
+      fn(...args);
+    } catch (err) {
+      queueMicrotask(() => {
+        throw err;
+      });
+    }
+  }
+}
