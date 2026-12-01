@@ -137,6 +137,66 @@ describe('ClientSecureChannelLayer', function () {
 
     expect(callback).toHaveBeenCalledTimes(1);
   });
+
+  describe('when the request callback throws', function () {
+    /** the callbacks handed to queueMicrotask: the re-thrown callback errors */
+    let microtasks: VoidFunction[];
+
+    beforeEach(function () {
+      microtasks = [];
+      vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((task) => {
+        microtasks.push(task);
+      });
+    });
+
+    it('should not invoke the callback a second time after a response', function () {
+      const secureChannel = new ClientSecureChannelLayer({ encoding: 'opcua+uacp' });
+      const error = new Error('application callback failure');
+      const callback = vi.fn(() => {
+        throw error;
+      });
+      const response = {};
+
+      const modifiedCallback = (secureChannel as any)._make_timeout_callback(
+        makeRequestMessage(),
+        callback,
+        ClientSecureChannelLayer.minTransactionTimeout
+      );
+      expect(() => modifiedCallback(null, response)).not.toThrow();
+      // the transaction timer has been cleared: it must not deliver another result either
+      vi.advanceTimersByTime(ClientSecureChannelLayer.minTransactionTimeout * 2);
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(callback).toHaveBeenCalledWith(null, response);
+      // the callback error is not swallowed: it is re-thrown in a microtask
+      expect(microtasks).toHaveLength(1);
+      expect(microtasks[0]).toThrow(error);
+    });
+
+    it('should not invoke the callback a second time after a timeout', function () {
+      const secureChannel = new ClientSecureChannelLayer({ encoding: 'opcua+uacp' });
+      const error = new Error('application callback failure');
+      const callback = vi.fn(() => {
+        throw error;
+      });
+      const timedOutRequest = vi.fn();
+      secureChannel.on('timed_out_request', timedOutRequest);
+      const requestMessage = makeRequestMessage();
+
+      (secureChannel as any)._make_timeout_callback(
+        requestMessage,
+        callback,
+        ClientSecureChannelLayer.minTransactionTimeout
+      );
+      vi.advanceTimersByTime(ClientSecureChannelLayer.minTransactionTimeout);
+
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect((callback.mock.calls[0] as unknown[])[0]).toBeInstanceOf(Error);
+      expect(timedOutRequest).toHaveBeenCalledWith(requestMessage);
+      expect(microtasks).toHaveLength(1);
+      expect(microtasks[0]).toThrow(error);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
