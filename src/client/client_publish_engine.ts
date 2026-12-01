@@ -277,6 +277,13 @@ export class ClientSidePublishEngine {
   }
 
   /**
+   * the subscriptions registered with this publish engine
+   */
+  public get subscriptions(): ClientSubscription[] {
+    return Object.values(this.subscriptionMap);
+  }
+
+  /**
    * @method registerSubscription
    *
    * @param subscription.subscriptionId

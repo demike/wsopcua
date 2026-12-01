@@ -84,6 +84,7 @@ export class ClientSubscription extends SafeEventEmitter<ClientSubscriptionEvent
 
   protected _publishEngine: ClientSidePublishEngine;
   protected _state: ClientSubscriptionState;
+  private _terminatedEventEmitted = false;
   /** the server-assigned id; set once the subscription has been created on the server */
   protected _subscriptionId?: number;
   /** the error of a failed CreateSubscription request (state `'failed'`) */
@@ -279,7 +280,11 @@ export class ClientSubscription extends SafeEventEmitter<ClientSubscriptionEvent
   protected __create_subscription(callback: ErrorCallback) {
     assert('function' === typeof callback);
 
-    const session = this.session;
+    const session = this._publishEngine.session;
+    if (!session) {
+      // the session has been closed before the deferred request could be sent
+      return callback(new Error('the session has been closed'));
+    }
 
     debugLog('ClientSubscription created ');
 
@@ -477,14 +482,33 @@ export class ClientSubscription extends SafeEventEmitter<ClientSubscriptionEvent
 
   protected _terminate_step2(callback: ErrorCallback) {
     window.setImmediate(() => {
+      this._markTerminated();
+      callback();
+    });
+  }
+
+  /**
+   * moves the subscription to the 'terminated' state and emits 'terminated', once
+   */
+  protected _markTerminated() {
+    this._state = 'terminated';
+    if (!this._terminatedEventEmitted) {
+      this._terminatedEventEmitted = true;
       /**
        * notify the observers tha the client subscription has terminated
        * @event  terminated
        */
-      this._state = 'terminated';
       this.emit('terminated');
-      callback();
-    });
+    }
+  }
+
+  /**
+   * @internal
+   * ends the subscription on the client side only, because its session has been closed:
+   * no request is sent to the server
+   */
+  public _terminateLocally() {
+    this._markTerminated();
   }
 
   /**

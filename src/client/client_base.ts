@@ -13,6 +13,7 @@ import { coerceSecurityPolicy, SecurityPolicy } from '../secure-channel/security
 import { MessageSecurityMode } from '../secure-channel';
 import { once } from '../utils/once';
 import { ObjectRegistry } from '../object-registry/objectRegistry';
+import { StatusCodes } from '../constants/raw_status_codes';
 import { doDebug } from '../common/debug';
 import * as endpoints_service from '../service-endpoints';
 
@@ -97,7 +98,22 @@ export interface IFindServersOptions {
   serverUris?: string[];
 }
 
+/**
+ * the state of the client's connection to the server
+ *
+ * - `'disconnected'`: not connected; initially, after `disconnect()` and after giving up
+ * - `'connecting'`: `connect()` is in progress
+ * - `'connected'`: the connection is established
+ * - `'reconnecting'`: the connection has been lost and the client is trying to re-establish it
+ */
+export type OPCUAClientState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting';
+
 export interface OPCUAClientEvents {
+  /**
+   * the client is disconnected. Without an error after `disconnect()`; with the reason when the
+   * client disconnected on its own (it gave up reconnecting, or the connection was lost and no
+   * reconnection is configured)
+   */
   close: ErrorCallback;
   backoff: (number: number, delay: number) => void;
   abort: () => void;
@@ -178,6 +194,9 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
   protected _timedOutRequestCount: number;
 
   protected _secureChannel: ClientSecureChannelLayer | null;
+  protected _state: OPCUAClientState = 'disconnected';
+  /** set while disconnect() runs: a reconnection it cancels must not give up on its own */
+  protected _disconnecting = false;
   protected _server_endpoints: EndpointDescription[];
 
   protected _clientName: string;
@@ -226,6 +245,16 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
    */
   get knowsServerEndpoint() {
     return this._server_endpoints && this._server_endpoints.length > 0;
+  }
+
+  /** the state of the connection to the server */
+  get state(): OPCUAClientState {
+    return this._state;
+  }
+
+  /** true when the connection to the server is established (`state === 'connected'`) */
+  get connected(): boolean {
+    return this._state === 'connected';
   }
 
   /**
@@ -427,7 +456,9 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
 
     this.registry.register(this);
 
+    this._state = 'connecting';
     this._internal_create_secure_channel((err) => {
+      this._state = err ? 'disconnected' : 'connected';
       callback_od(err);
     });
   }
@@ -451,8 +482,16 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
 
   disconnect(callback: ErrorCallback): void {
     assert('function' === typeof callback);
+    this._disconnect(undefined, callback);
+  }
 
+  /**
+   * disconnects the client and emits `close` with the given reason: none when the application
+   * asked for it, an error when the client disconnects on its own
+   */
+  protected _disconnect(reason: Error | undefined, callback: ErrorCallback): void {
     debugLog('OPCUAClientBase#disconnect' + this.endpointUrl);
+    this._disconnecting = true;
 
     if (this.isReconnecting) {
       debugLog('OPCUAClientBase#disconnect called while reconnection is in progress');
@@ -461,7 +500,7 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
         assert(!err, ' why would this fail ?');
         assert(!this.isReconnecting);
         // sessions cannot be cancelled properly and must be discarded.
-        this.disconnect(callback);
+        this._disconnect(reason, callback);
       });
     }
     if (this._sessions.length && !this.keepPendingSessionsOnDisconnect) {
@@ -469,7 +508,7 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
       // disconnect has been called whereas living session exists
       // we need to close them first ....
       this._close_pending_sessions((/* err*/) => {
-        this.disconnect(callback);
+        this._disconnect(reason, callback);
       });
       return;
     }
@@ -494,16 +533,43 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
 
       tmp_channel.close(() => {
         debugLog(' EMIT NORMAL CLOSE');
-        /**
-         * @event close
-         */
-        this.emit('close');
+        this._emit_close(reason);
         window.setImmediate(callback);
       });
     } else {
-      this.emit('close');
+      this._emit_close(reason);
       window.setImmediate(callback);
     }
+  }
+
+  protected _emit_close(reason?: Error) {
+    this._disconnecting = false;
+    this._state = 'disconnected';
+    /**
+     * @event close
+     */
+    this.emit('close', reason);
+  }
+
+  /**
+   * the connection is lost for good: the reconnection ran out of attempts, or the connection was
+   * lost and no reconnection is configured.
+   *
+   * Like a disconnect() without a server to talk to: the sessions are closed locally with
+   * BadConnectionClosed (or only detached with keepPendingSessionsOnDisconnect), their
+   * subscriptions are terminated, and the client emits `close` with the reason.
+   */
+  protected _giveUp(reason: Error) {
+    debugLog('OPCUAClientBase#_giveUp ' + reason.message);
+    for (const session of [...this._sessions]) {
+      this._removeSession(session);
+      if (!this.keepPendingSessionsOnDisconnect) {
+        session._closeLocally(StatusCodes.BadConnectionClosed);
+      }
+    }
+    this.registry.unregister(this);
+    this._destroy_secure_channel();
+    this._emit_close(reason);
   }
   /**
    * @method disconnectAsync
@@ -1147,17 +1213,14 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
       debugLog(' OPCUAClientBase emitting close' + err);
 
       if (!err || !client.reconnectOnFailure) {
-        // this is a normal close operation initiated byu
-        /**
-         * @event close
-         * @param error {Error}
-         */
-        client.emit('close', err);
+        // the server closed the connection, or it broke and no reconnection is configured:
+        // the connection is lost for good (deferred: we are inside the channel's own close event)
         window.setImmediate(() => {
-          client._destroy_secure_channel();
+          client._giveUp(err ?? new Error('the connection has been closed by the server'));
         });
         return;
       } else {
+        client._state = 'reconnecting';
         client.emit('connection_lost');
         debugLog('recreating new secure channel ');
         window.setImmediate(() =>
@@ -1167,11 +1230,15 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
                 (err1 ? err1.message : 'OK')
             );
             if (err1) {
-              // xx assert(!this._secureChannel);
               debugLog('_recreate_secure_channel has failed');
-              // xx this.emit("close", err1);
+              // a disconnect() that cancelled the reconnection completes the disconnection itself,
+              // possibly before this callback arrives
+              if (!client._disconnecting && client._state === 'reconnecting') {
+                client._giveUp(err1);
+              }
               return;
             } else {
+              client._state = 'connected';
               /**
                * @event connection_reestablished
                *        send when the connection is reestablished after a connection break
@@ -1184,7 +1251,7 @@ export class OPCUAClientBase extends SafeEventEmitter<OPCUAClientEvents> {
                 client._on_connection_reestablished((err2) => {
                   if (err2) {
                     debugLog('connection_reestablished has failed');
-                    client.disconnect(() => {
+                    client._disconnect(err2, () => {
                       // xx callback(err);
                     });
                   }

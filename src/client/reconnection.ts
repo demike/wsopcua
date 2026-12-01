@@ -8,6 +8,14 @@ import { StatusCodes } from '../constants';
 import { assert } from '../assert';
 import { TransferSubscriptionsRequest } from '../service-subscription';
 
+/**
+ * true when a session must not be repaired (any further): it has been closed, or it has been
+ * detached from its client
+ */
+function isGone(session: ClientSession): boolean {
+  return session.closed || !session.client;
+}
+
 //
 // a new secure channel has be created, we need to reactivate the corresponding session,
 // and reestablish the subscription and restart the publish engine.
@@ -92,7 +100,7 @@ import { TransferSubscriptionsRequest } from '../service-subscription';
 //  +------------------------------------------------------+
 
 function _ask_for_subscription_republish(session: ClientSession, callback: ErrorCallback) {
-  if (session.hasBeenClosed()) {
+  if (isGone(session)) {
     debugLog('_ask_for_subscription_republish :  session is closed');
     return callback(new Error('askForSubscriptionRepublish => canceled because session is closed'));
   }
@@ -100,7 +108,7 @@ function _ask_for_subscription_republish(session: ClientSession, callback: Error
   debugLog('_ask_for_subscription_republish ');
   // xx assert(session.getPublishEngine().nbPendingPublishRequests === 0, "at this time, publish request queue shall still be empty");
   session.getPublishEngine().republish((err) => {
-    if (session.hasBeenClosed()) {
+    if (isGone(session)) {
       return callback(
         new Error('Cannot complete subscription republish due to session termination')
       );
@@ -125,7 +133,7 @@ function repair_client_session_by_recreating_a_new_session(
     );
   }
 
-  if (session.hasBeenClosed()) {
+  if (isGone(session)) {
     debugLog('Aborting reactivation of old session because user requested session to be closed');
     return cb(new Error('reconnection cancelled due to session termination'));
   }
@@ -136,7 +144,7 @@ function repair_client_session_by_recreating_a_new_session(
   async_series(
     [
       function suspend_old_session_publish_engine(callback: ErrorCallback) {
-        if (session.hasBeenClosed()) {
+        if (isGone(session)) {
           return callback(
             new Error('Cannot complete subscription republish due to session termination')
           );
@@ -146,7 +154,7 @@ function repair_client_session_by_recreating_a_new_session(
         callback();
       },
       function create_new_session(callback: ErrorCallback) {
-        if (session.hasBeenClosed()) {
+        if (isGone(session)) {
           return callback(
             new Error('Cannot complete subscription republish due to session termination')
           );
@@ -168,7 +176,7 @@ function repair_client_session_by_recreating_a_new_session(
         );
       },
       function activate_new_session(callback: ErrorCallback) {
-        if (session.hasBeenClosed()) {
+        if (isGone(session)) {
           return callback(
             new Error('Cannot complete subscription republish due to session termination')
           );
@@ -184,7 +192,7 @@ function repair_client_session_by_recreating_a_new_session(
         });
       },
       function attempt_subscription_transfer(callback: ErrorCallback) {
-        if (session.hasBeenClosed()) {
+        if (isGone(session)) {
           return callback(
             new Error('Cannot complete subscription republish due to session termination')
           );
@@ -292,7 +300,7 @@ function repair_client_session_by_recreating_a_new_session(
         );
       },
       function ask_for_subscription_republish(callback: ErrorCallback) {
-        if (session.hasBeenClosed()) {
+        if (isGone(session)) {
           return callback(
             new Error('Cannot complete subscription republish due to session termination')
           );
@@ -302,7 +310,7 @@ function repair_client_session_by_recreating_a_new_session(
         return _ask_for_subscription_republish(new_session, callback);
       },
       function start_publishing_as_normal(callback: ErrorCallback) {
-        if (session.hasBeenClosed()) {
+        if (isGone(session)) {
           return callback(
             new Error('Cannot complete subscription republish due to session termination')
           );
@@ -329,7 +337,7 @@ export function repair_client_session(
   callback: ErrorCallback
 ) {
   _repair_client_session(client, session, (err?: Error | null) => {
-    if (!err && !session.hasBeenClosed()) {
+    if (!err && !isGone(session)) {
       if (doDebug) {
         debugLog('session has been restored', session.sessionId?.toString());
       }
