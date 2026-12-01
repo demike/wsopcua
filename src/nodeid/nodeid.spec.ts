@@ -110,6 +110,52 @@ describe('testing coerceNodeId', function () {
     expect(nodeId.toString()).toBe('ns=0;b=b1dedadab0b0abba');
     expect(nodeId.value).toEqual(from_hex('b1dedadab0b0abba'));
   });
+
+  it('should zero-pad OPAQUE bytes below 0x10 in toString', function () {
+    const nodeId = new NodeId(NodeIdType.ByteString, new Uint8Array([0x01, 0x41, 0xff]), 2);
+    expect(nodeId.toString()).toBe('ns=2;b=0141ff');
+  });
+
+  it('should round trip an OPAQUE nodeId with low and high bytes through its string', function () {
+    const bytes = new Uint8Array([0x00, 0x01, 0x0f, 0x10, 0xff]);
+    const nodeId = new NodeId(NodeIdType.ByteString, bytes, 3);
+    expect(nodeId.toString()).toBe('ns=3;b=00010f10ff');
+
+    const coerced = coerceNodeId(nodeId.toString());
+    expect(coerced.identifierType).toBe(NodeIdType.ByteString);
+    expect(coerced.namespace).toBe(3);
+    expect(coerced.value).toEqual(bytes);
+    expect(NodeId.sameNodeId(coerced, nodeId)).toBe(true);
+  });
+
+  it('should round trip an OPAQUE nodeId whose bytes are all below 0x10', function () {
+    const bytes = new Uint8Array([0x00, 0x00, 0x0a, 0x05]);
+    const nodeId = new NodeId(NodeIdType.ByteString, bytes);
+    expect(coerceNodeId(nodeId.toString()).value).toEqual(bytes);
+  });
+
+  it('should round trip an empty OPAQUE nodeId through its string', function () {
+    const nodeId = new NodeId(NodeIdType.ByteString, new Uint8Array(0), 1);
+    expect(nodeId.toString()).toBe('ns=1;b=');
+    const coerced = coerceNodeId(nodeId.toString());
+    expect(coerced.identifierType).toBe(NodeIdType.ByteString);
+    expect(coerced.value).toEqual(new Uint8Array(0));
+    expect(coerced.toString()).toBe('ns=1;b=');
+  });
+
+  it('should round trip a null OPAQUE nodeId (b=<null>) through its string', function () {
+    // a null ByteString identifier, as produced by decoding a ByteString length of -1
+    const nodeId = new NodeId(NodeIdType.ByteString, undefined as unknown as Uint8Array, 1);
+    expect(nodeId.toString()).toBe('ns=1;b=<null>');
+
+    const coerced = coerceNodeId(nodeId.toString());
+    expect(coerced.identifierType).toBe(NodeIdType.ByteString);
+    expect(coerced.namespace).toBe(1);
+    expect(coerced.isEmpty()).toBe(true);
+    expect(coerced.toString()).toBe('ns=1;b=<null>');
+
+    expect(coerceNodeId('b=<null>').toString()).toBe('ns=0;b=<null>');
+  });
   it('should coerce a GUID node id (without namespace)', function () {
     const nodeId = coerceNodeId('g=1E14849E-3744-470d-8C7B-5F9110C2FA32');
     expect(nodeId.identifierType).toBe(NodeIdType.Guid);
