@@ -108,6 +108,8 @@ export class ClientWSTransport extends WSTransport {
   endpointUrl = '';
   _parameters: any;
   private _pending_connect?: ErrorCallback;
+  /** limits how long connect() waits for the socket to open */
+  private _connectTimerId: number | null = null;
 
   get protocolVersion() {
     return this._protocolVersion;
@@ -196,7 +198,16 @@ export class ClientWSTransport extends WSTransport {
     // until the socket opens, a close or disconnect fails the connect via _fail_pending_callbacks()
     this._pending_connect = callback;
 
+    // a browser may wait a long time before it gives up on a socket that does not open; bound
+    // the attempt by the transport timeout so the caller (e.g. the reconnect backoff) can retry
+    const connectTimeout = this.timeout;
+    this._connectTimerId = window.setTimeout(() => {
+      this._connectTimerId = null;
+      this._on_connect_timeout(endpointUrl, connectTimeout);
+    }, connectTimeout);
+
     this._socket.onopen = () => {
+      this._clear_connect_timer();
       this._pending_connect = undefined;
 
       // HEL ACK transaction is used to determine the maximum size of the message chunk
@@ -339,6 +350,38 @@ export class ClientWSTransport extends WSTransport {
       this.emit('connection_break');
     }
   };
+
+  protected _on_connect_timeout(endpointUrl: string, timeout: number) {
+    const sock = this._socket;
+    const pendingConnect = this._pending_connect;
+    if (!sock || !pendingConnect) {
+      return;
+    }
+    this._pending_connect = undefined;
+    // detach first: a close the client starts itself must not run the remote-close path
+    this.dispose();
+    sock.close(1000, 'OPC-UA: connection attempt timed out');
+    pendingConnect(
+      new Error(
+        'failed to connect: Timeout (' +
+          timeout +
+          ' ms) while opening the WebSocket to ' +
+          endpointUrl
+      )
+    );
+  }
+
+  protected _clear_connect_timer() {
+    if (this._connectTimerId) {
+      clearTimeout(this._connectTimerId);
+      this._connectTimerId = null;
+    }
+  }
+
+  protected _cleanup_timers() {
+    super._cleanup_timers();
+    this._clear_connect_timer();
+  }
 
   protected dispose(err?: Error) {
     // before super.dispose(), which runs the pending callback last
