@@ -142,6 +142,10 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
     this._client = cli;
   }
 
+  /**
+   * true once the session is permanently unusable: the application closed it, the client gave
+   * up reconnecting, or it could not be restored. `session_closed` is emitted when it becomes true.
+   */
   get closed() {
     return this._closed;
   }
@@ -1332,6 +1336,8 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
     if (!this._closeEventHasBeenEmmitted) {
       debugLog('ClientSession#emitCloseEvent');
       this._closeEventHasBeenEmmitted = true;
+      // `closed` and `session_closed` always agree
+      this._closed = true;
       this.emit('session_closed', statusCode);
     }
   }
@@ -1997,9 +2003,25 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
 
   protected _terminatePublishEngine() {
     if (this._publishEngine) {
+      // the subscriptions end with their session; the server deletes or keeps them on its own
+      for (const subscription of this._publishEngine.subscriptions) {
+        subscription._terminateLocally();
+      }
       this._publishEngine.terminate();
       this._publishEngine = undefined;
     }
+  }
+
+  /**
+   * @internal
+   * closes the session on the client side only, because the connection to the server is gone for
+   * good: its subscriptions are terminated and `session_closed` is emitted with the given status.
+   * No request is sent to the server.
+   */
+  public _closeLocally(statusCode: StatusCode) {
+    this._terminatePublishEngine();
+    this.emitCloseEvent(statusCode);
+    this.dispose();
   }
 
   /**
@@ -2039,11 +2061,11 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
     });
   }
   /**
-   *
+   * same as {@link closed}
    * @returns {Boolean}
    */
   public hasBeenClosed(): boolean {
-    return utils.isNullOrUndefined(this._client) || this._closed || this._closeEventHasBeenEmmitted;
+    return this._closed;
   }
 
   /**
