@@ -1,5 +1,7 @@
 'use strict';
 
+import { reportUncaughtError } from '../utils/report_uncaught_error';
+
 // eslint-disable-next-line @typescript-eslint/unbound-method
 const has = Object.prototype.hasOwnProperty;
 let prefix = '~';
@@ -384,9 +386,7 @@ export class SafeEventEmitter<
     try {
       fn(...args);
     } catch (err) {
-      queueMicrotask(() => {
-        throw err;
-      });
+      reportUncaughtError(err);
     }
   }
 }

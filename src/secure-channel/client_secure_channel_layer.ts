@@ -22,6 +22,7 @@ import {
 import * as log from 'loglevel';
 import { doDebug, debugLog, hexDump } from '../common/debug';
 import { StatusCodes } from '../constants/raw_status_codes';
+import { reportUncaughtError } from '../utils/report_uncaught_error';
 
 /* global Buffer*/
 /**
@@ -1301,14 +1302,14 @@ export class ClientSecureChannelLayer extends EventEmitter<ClientSecureChannelLa
       assert(!err || err instanceof Error);
 
       // invoke user callback if it has not been intercepted first ( by a abrupt disconnection for instance )
+      const the_callback = local_callback;
+      local_callback = null;
       try {
-        // local_callback.apply(this, [err,response]);
-        local_callback(err || null, response);
-      } catch (err1) {
-        console.log('ERROR !!! , please check here !!!! callback may be called twice !! ', err1);
-        callback(err || null);
-      } finally {
-        local_callback = null;
+        the_callback(err || null, response);
+      } catch (callbackErr) {
+        // the callback has been invoked: calling it again would deliver a second, bogus result.
+        // Its exception belongs to the caller, so it must not unwind into the message processing.
+        reportUncaughtError(callbackErr);
       }
     };
 
