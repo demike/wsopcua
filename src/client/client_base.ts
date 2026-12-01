@@ -586,9 +586,19 @@ export class OPCUAClientBase extends EventEmitter<OPCUAClientEvents> {
     });
   }
 
+  /**
+   * @method findServersOnNetwork
+   * @param options
+   * @param callback receives the servers found and the server's `lastCounterResetTime`
+   *        (the time the server last reset its record ids, see OPC UA Part 4, 5.4.3)
+   */
   public findServersOnNetwork(
     options: IFindServersOnNetworkRequest | null,
-    callback: (error: Error | null, servers?: ServerOnNetwork[]) => void
+    callback: (
+      error: Error | null,
+      servers?: ServerOnNetwork[],
+      lastCounterResetTime?: Date
+    ) => void
   ) {
     if (!this._secureChannel) {
       window.setImmediate(function () {
@@ -604,10 +614,10 @@ export class OPCUAClientBase extends EventEmitter<OPCUAClientEvents> {
         return callback(err);
       }
       if (!response || !(response instanceof FindServersOnNetworkResponse)) {
-        return new Error('Internal Error');
+        return callback(new Error('Internal Error'));
       }
       response.servers = response.servers || [];
-      callback(null, response.servers);
+      callback(null, response.servers, response.lastCounterResetTime);
     });
   }
   public findServersOnNetworkP(options: IFindServersOnNetworkRequest): Promise<ServerOnNetwork[]> {
