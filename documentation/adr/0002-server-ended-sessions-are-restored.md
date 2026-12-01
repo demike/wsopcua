@@ -1,0 +1,3 @@
+# A session the server ended during a connection loss is restored, not closed
+
+When the server ends a session while the connection is lost, for example because it shuts down or restarts, the client does not close the session or emit `session_closed`. A `Bad_SessionClosed` answer to a pending request is one such case. After the reconnection, the client re-creates the session on the server and carries its subscriptions over, as OPC UA Part 4 §6.7 prescribes: *"The Client shall only create a new Session if ActivateSession fails"*, then TransferSubscriptions, and new Subscriptions if that fails. A session is closed only when the application closes it, the client gives up reconnecting, or the session cannot be restored.

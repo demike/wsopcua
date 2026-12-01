@@ -67,6 +67,11 @@ export interface E2ETestController {
     diagnosticInfo?: any;
   }>;
   restartTestServer(namespaces?: string[]): Promise<E2ESetup>;
+  /**
+   * stops the test server and starts a new instance after `downtimeMs`, without touching any
+   * client: their connections break as they would on a real server restart
+   */
+  simulateServerRestart(downtimeMs: number): Promise<void>;
   addObject(options: {
     nodeId: string | NodeId | number;
     browseName: string;
@@ -263,6 +268,31 @@ export class E2ETestControllerImpl implements E2ETestController {
     } catch (err) {
       console.warn('failed to stop test server through control channel', err);
       return { result: [] as any[] };
+    }
+  }
+
+  public async simulateServerRestart(downtimeMs: number) {
+    const controlSession = await this.controlSession$;
+    const call = (methodId: NodeId, inputArguments: Variant[] = []) =>
+      controlSession.callP([
+        new CallMethodRequest({
+          objectId: E2ETestControllerImpl.controllerNodeId,
+          methodId,
+          inputArguments,
+        }),
+      ]);
+
+    await call(E2ETestControllerImpl.stopTestServerNodeId);
+    await delay(downtimeMs);
+    const response = await call(E2ETestControllerImpl.startTestServerNodeId, [
+      new Variant({
+        arrayType: VariantArrayType.Array,
+        dataType: DataType.String,
+        value: [],
+      }),
+    ]);
+    if (response.result[0].statusCode !== StatusCodes.Good) {
+      throw new Error('Error restarting the test server' + response.result[0].toJSON());
     }
   }
 

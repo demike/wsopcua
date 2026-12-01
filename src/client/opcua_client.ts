@@ -33,11 +33,7 @@ const ApplicationType = endpoints_service.ApplicationType;
 const EndpointDescription = endpoints_service.EndpointDescription;
 
 import { MessageSecurityMode, SignatureData } from '../service-secure-channel';
-import {
-  SecurityPolicy,
-  fromURI,
-  getCryptoFactory,
-} from '../secure-channel/security_policy';
+import { SecurityPolicy, fromURI, getCryptoFactory } from '../secure-channel/security_policy';
 import { LocalizedText } from '../generated/LocalizedText';
 
 const UserNameIdentityToken = session_service.UserNameIdentityToken;
@@ -53,7 +49,7 @@ import { isNullOrUndefined } from '../utils';
 
 import { UserIdentityToken } from '../generated/UserIdentityToken';
 import { stringToUint8Array } from '../basic-types/DataStream';
-import { repair_client_sessions } from './reconnection';
+import { repair_client_session, repair_client_sessions } from './reconnection';
 import {
   UserTokenType,
   ICreateSubscriptionRequest,
@@ -888,6 +884,24 @@ export class OPCUAClient extends OPCUAClientBase {
     // call base class implementation first
     super._on_connection_reestablished((err) => {
       repair_client_sessions(this, callback);
+    });
+  }
+
+  /**
+   * @internal
+   * the server has ended the session while the connection is up (e.g. a session timeout on the
+   * server): restore it right away. During a connection loss the reconnection restores all
+   * sessions, see repair_client_sessions.
+   */
+  public _on_session_ended_by_server(session: ClientSession): void {
+    if (this.state !== 'connected' || session.closed || !session.isChannelValid()) {
+      return;
+    }
+    // deferred: the request that reported it completes first
+    window.setImmediate(() => {
+      if (this.state === 'connected' && !session.closed && session.client === this) {
+        repair_client_session(this, session, () => undefined);
+      }
     });
   }
 

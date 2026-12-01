@@ -5,6 +5,7 @@ import { ErrorCallback } from './client_base';
 import { OPCUAClient } from './opcua_client';
 import { map as async_map, series as async_series } from 'async';
 import { StatusCodes } from '../constants';
+import { StatusCode } from '../basic-types/status_code';
 import { assert } from '../assert';
 import { TransferSubscriptionsRequest } from '../service-subscription';
 
@@ -327,16 +328,47 @@ function repair_client_session_by_recreating_a_new_session(
   );
 }
 
+/** the callbacks waiting for the repair that is running for a session */
+const repairsInProgress = new WeakMap<ClientSession, ErrorCallback[]>();
+
 /**
- * repairs a single session after the secure channel has been re-established and,
- * on success, emits `session_restored` on the session.
+ * the status a session is closed with when it cannot be restored: the service result the server
+ * answered with, if any
+ */
+function statusOfFailedRepair(err: Error): StatusCode {
+  const serviceResult = (err as { response?: { responseHeader?: { serviceResult?: unknown } } })
+    .response?.responseHeader?.serviceResult;
+  return serviceResult instanceof StatusCode ? serviceResult : StatusCodes.BadSessionIdInvalid;
+}
+
+/**
+ * restores a session, after the secure channel has been re-established or after the server has
+ * ended the session (OPC UA Part 4 §6.7): ActivateSession, or else a new session that takes over
+ * the subscriptions. Emits `session_restored` on success.
+ *
+ * - only one repair runs per session: a repair requested while another one is running for the
+ *   same session waits for that one
+ * - when the repair fails while the connection is up, the session cannot be restored and is
+ *   closed (only this session; the client stays connected)
+ * - when it fails because the connection is gone, the session is left for the reconnection
+ *
+ * See documentation/adr/0002-server-ended-sessions-are-restored.md
  */
 export function repair_client_session(
   client: OPCUAClient,
   session: ClientSession,
   callback: ErrorCallback
 ) {
+  const waiting = repairsInProgress.get(session);
+  if (waiting) {
+    waiting.push(callback);
+    return;
+  }
+  const callbacks = [callback];
+  repairsInProgress.set(session, callbacks);
+
   _repair_client_session(client, session, (err?: Error | null) => {
+    repairsInProgress.delete(session);
     if (!err && !isGone(session)) {
       if (doDebug) {
         debugLog('session has been restored', session.sessionId?.toString());
@@ -344,8 +376,14 @@ export function repair_client_session(
       // a throwing listener cannot keep the reconnection from completing: ClientSession is a
       // SafeEventEmitter, which reports listener errors asynchronously
       session.emit('session_restored');
+    } else if (err && !isGone(session) && session.isChannelValid()) {
+      debugLog('session cannot be restored, closing it: ' + err.message);
+      (<any>client)._removeSession(session);
+      session._closeLocally(statusOfFailedRepair(err));
     }
-    callback(err);
+    for (const cb of callbacks) {
+      cb(err);
+    }
   });
 }
 
@@ -379,11 +417,14 @@ function _repair_client_session(
 export function repair_client_sessions(client: OPCUAClient, callback: ErrorCallback) {
   debugLog(' Starting sessions reactivation');
   // repair session
-  const sessions = client.sessions;
+  // a copy: a session that cannot be restored is removed from the client during the repair
+  const sessions = [...client.sessions];
   async_map(
     sessions,
     function (session: ClientSession, next: ErrorCallback) {
-      repair_client_session(client, session, next);
+      // a session that cannot be restored is closed on its own, see repair_client_session:
+      // it does not take the other sessions or the client down
+      repair_client_session(client, session, () => next());
     },
     function (err) {
       return callback(err);

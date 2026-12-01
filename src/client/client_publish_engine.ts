@@ -80,7 +80,11 @@ export class ClientSidePublishEngine {
   }
 
   public suspend(flag: boolean) {
-    assert(this.isSuspended !== !!flag, 'invalid state');
+    // idempotent: a session repair that was interrupted (e.g. by a connection loss) leaves the
+    // engine suspended, and the repair that follows suspends it again
+    if (this.isSuspended === !!flag) {
+      return;
+    }
     this.isSuspended = !!flag;
     if (this.isSuspended) {
     } else {
