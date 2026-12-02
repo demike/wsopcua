@@ -6,7 +6,9 @@ export { NodeIdType } from './generated';
 
 export {
   ExpandedNodeId,
-  makeExpandedNodeId /* ,coerceExpandedNodeId*/,
+  makeExpandedNodeId,
+  coerceExpandedNodeId,
+  resolveExpandedNodeId,
 } from './nodeid/expanded_nodeid';
 
 export { StatusCodes } from './constants/raw_status_codes';
