@@ -1,10 +1,10 @@
 name: Release
 
 # trigger a release:
-# minor:
-# npm version minor -m "Release %s" && git push --tags
-# patch:
-# npm version patch -m "Release %s" && git push --tags
+# 1. bump the version in a pull request (npm version <x.y.z> --no-git-tag-version) and merge it
+# 2. tag the merge commit and push the tag:
+#    git tag -a v<x.y.z> -m "Release <x.y.z>" <merge commit> && git push origin v<x.y.z>
+# the "Check package version" step fails the release if the tag and package.json disagree
 
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node-version }}
           registry-url: 'https://registry.npmjs.org'

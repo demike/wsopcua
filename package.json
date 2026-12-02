@@ -11,7 +11,7 @@
   "types": "./dist/index.d.ts",
   "repository": {
     "type": "git",
-    "url": "https://github.com/demike/wsopcua.git"
+    "url": "git+https://github.com/demike/wsopcua.git"
   },
   "dependencies": {
     "async": "^3.2.6",
