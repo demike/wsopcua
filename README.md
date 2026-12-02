@@ -22,6 +22,7 @@ Get started with wsopcua, learn the fundamentals and explore advanced examples.
 
 - [Client Setup](#client-setup)
 - [Server Setup](#server-setup)
+- [Migrating to 0.17](./documentation/migration-0.17.md)
 
 ### Advanced
 
