@@ -46,6 +46,39 @@ describe('OPCUA-Session Activation', function () {
       }
     });
 
+    it('should change the identity of a session, also to the same user again', async () => {
+      const client = new OPCUAClient(DEFAULT_CLIENT_OPTIONS);
+      let session: ClientSession | undefined;
+      await client.connectP(OPCUA_TEST_SERVER_URI);
+      try {
+        session = await client.createSessionP({
+          userIdentityInfo: { userName: 'john', password: 'john_pw' },
+        });
+        expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+
+        // the same user again: an ordinary ActivateSession
+        await session.changeIdentityP({ userName: 'john', password: 'john_pw' });
+        expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+
+        await session.changeIdentityP(null);
+        expect(session.userIdentity).toEqual({ type: 'anonymous' });
+
+        // a refused identity leaves the session with its current one, still usable
+        await expect(
+          session.changeIdentityP({ userName: 'john', password: 'wrong_pw' })
+        ).rejects.toThrow();
+        expect(session.userIdentity).toEqual({ type: 'anonymous' });
+
+        await session.changeIdentityP({ userName: 'john', password: 'john_pw' });
+        expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+        const { value } = await session.readVariableValueP('i=2258');
+        expect(value.value?.value).toBeInstanceOf(Date);
+      } finally {
+        await session?.closeP();
+        await client.disconnectP();
+      }
+    });
+
     it('should fail authentication with wrong username / password', async () => {
       const client = new OPCUAClient(DEFAULT_CLIENT_OPTIONS);
       await client.connectP(OPCUA_TEST_SERVER_URI);

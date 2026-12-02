@@ -10,6 +10,7 @@ const crypto: Crypto = window.crypto || (<any>window).msCrypto; // for IE 11
 import { series as async_series } from 'async';
 
 import { StatusCodes } from '../constants';
+import { StatusCode } from '../basic-types/status_code';
 import * as session_service from '../service-session';
 import { ClientSubscription } from './ClientSubscription';
 
@@ -67,25 +68,28 @@ import {
   storeSessionEphemeralKey,
 } from './ecc_session_handshake';
 
-export interface UserIdentityInfoUserName {
-  userName: string;
-  password: string;
-}
-
-export interface UserIdentityInfoIssued {
-  tokenData: Uint8Array;
-}
-
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
-export interface UserIdentityInfoX509 extends IX509IdentityToken {}
-export interface UserIdentityInfoAnonymous {}
-
-export type UserIdentityInfo = Partial<
-  | UserIdentityInfoAnonymous
-  | UserIdentityInfoX509
-  | UserIdentityInfoUserName
-  | UserIdentityInfoIssued
->;
+export { isAnonymous, isUserNamePassword, isIssued, isX509 } from './user_identity';
+export type {
+  UserIdentityInfo,
+  UserIdentityInfoUserName,
+  UserIdentityInfoIssued,
+  UserIdentityInfoX509,
+  UserIdentityInfoAnonymous,
+  UserIdentity,
+} from './user_identity';
+import type {
+  UserIdentityInfo,
+  UserIdentityInfoUserName,
+  UserIdentityInfoIssued,
+} from './user_identity';
+import {
+  isAnonymous,
+  isUserNamePassword,
+  isIssued,
+  isX509,
+  getSessionUserIdentityInfo,
+  setSessionUserIdentityInfo,
+} from './user_identity';
 
 export interface SessionActivationOptions {
   /**
@@ -98,6 +102,11 @@ export interface SessionActivationOptions {
    */
   userIdentityInfo?: UserIdentityInfo | null;
   localeIds?: string[];
+}
+
+/** a service result of Good severity (the top two bits are 00), e.g. Good or GoodPasswordChangeRequired */
+function isGoodSeverity(statusCode: StatusCode): boolean {
+  return (statusCode.value & 0xc0000000) === 0;
 }
 
 function validateServerNonce(serverNonce?: Uint8Array | null): serverNonce is Uint8Array {
@@ -409,6 +418,10 @@ export class OPCUAClient extends OPCUAClientBase {
   ): void {
     assert('function' === typeof callback);
     userIdentityInfo = userIdentityInfo ?? {};
+    if (isX509(userIdentityInfo)) {
+      // a certificate would otherwise pass as an anonymous identity
+      return callback(new Error('CLIENT: X509 user identities are not supported'));
+    }
     if (isAnonymous(userIdentityInfo)) {
       try {
         const token = createAnonymousIdentityToken(session);
@@ -441,8 +454,13 @@ export class OPCUAClient extends OPCUAClientBase {
         (err) => callback(err instanceof Error ? err : new Error(String(err)))
       );
     } else {
-      console.log(' userIdentityToken = ', userIdentityInfo);
-      return callback(new Error('CLIENT: Invalid userIdentityToken'));
+      // the identity is not logged: it may contain a password
+      return callback(
+        new Error(
+          'CLIENT: Invalid userIdentityToken with the fields ' +
+            Object.keys(userIdentityInfo).join(', ')
+        )
+      );
     }
   }
 
@@ -477,7 +495,9 @@ export class OPCUAClient extends OPCUAClientBase {
     // UserTokenType is rejected by the server. Only an explicit null resets
     // the session to an anonymous identity.
     const userIdentityInfo =
-      options.userIdentityInfo !== undefined ? options.userIdentityInfo : session.userIdentityInfo;
+      options.userIdentityInfo !== undefined
+        ? options.userIdentityInfo
+        : getSessionUserIdentityInfo(session);
 
     this.createUserIdentityToken(
       session,
@@ -547,12 +567,19 @@ export class OPCUAClient extends OPCUAClientBase {
         }
 
         session.performMessageTransaction(request, (err1, response) => {
-          if (!err1 && response.responseHeader.serviceResult === StatusCodes.Good) {
+          // a service result of Good severity is a successful activation, also when it is not
+          // plain Good (e.g. GoodPasswordChangeRequired): performMessageTransaction reports
+          // those as an error, so the response decides here
+          const serviceResult = response?.responseHeader?.serviceResult;
+          if (serviceResult && isGoodSeverity(serviceResult)) {
             if (!(response instanceof ActivateSessionResponse)) {
+              session.client = _old_client;
               return callback(new Error('Internal Error'));
             }
 
-            if (!validateServerNonce(session.serverNonce)) {
+            // the nonce for the next activation, see OPC UA Part 4 §5.7.3
+            if (!validateServerNonce(response.serverNonce)) {
+              session.client = _old_client;
               return callback(new Error('Invalid server Nonce'));
             }
 
@@ -571,13 +598,13 @@ export class OPCUAClient extends OPCUAClientBase {
 
             // remember the identity so that the session can be re-activated on
             // a new SecureChannel without changing its UserTokenType
-            session.userIdentityInfo = userIdentityInfo ?? null;
+            setSessionUserIdentityInfo(session, userIdentityInfo ?? null);
 
             // 05.11.2019: Derfler added new session_activated
             session.emit('session_activated');
             return callback(null, session);
           } else {
-            err1 = err1 || new Error(response.responseHeader.serviceResult.toString());
+            err1 = err1 || new Error(String(serviceResult));
             session.client = _old_client;
             return callback(err1);
           }
@@ -1030,34 +1057,6 @@ export class OPCUAClient extends OPCUAClientBase {
       callback
     );
   }
-}
-
-export function isAnonymous(
-  userIdentityInfo: UserIdentityInfo
-): userIdentityInfo is UserIdentityInfoAnonymous {
-  return (
-    !userIdentityInfo ||
-    (!(userIdentityInfo as Partial<UserIdentityInfoUserName>).userName &&
-      !(userIdentityInfo as Partial<UserIdentityInfoUserName>).password &&
-      !(userIdentityInfo as Partial<UserIdentityInfoIssued>).tokenData)
-  );
-}
-
-export function isUserNamePassword(
-  userIdentityInfo: UserIdentityInfo
-): userIdentityInfo is UserIdentityInfoUserName {
-  const res =
-    (userIdentityInfo as Partial<UserIdentityInfoUserName>).userName !== undefined &&
-    (userIdentityInfo as Partial<UserIdentityInfoUserName>).password !== undefined;
-  return res;
-}
-
-export function isIssued(
-  userIdentityInfo: UserIdentityInfo
-): userIdentityInfo is UserIdentityInfoIssued {
-  const res = (userIdentityInfo as Partial<UserIdentityInfoIssued>).tokenData !== undefined;
-
-  return res;
 }
 
 function findUserTokenPolicy(

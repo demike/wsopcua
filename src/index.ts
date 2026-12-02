@@ -98,6 +98,15 @@ export { hexDump } from './common/debug';
 export { OPCUAClientBase } from './client/client_base';
 export * from './common/client_options';
 export { OPCUAClient } from './client/opcua_client';
+export { isAnonymous, isUserNamePassword, isIssued, isX509 } from './client/user_identity';
+export type {
+  UserIdentity,
+  UserIdentityInfo,
+  UserIdentityInfoAnonymous,
+  UserIdentityInfoIssued,
+  UserIdentityInfoUserName,
+  UserIdentityInfoX509,
+} from './client/user_identity';
 export { MonitoredItem } from './client/MonitoredItem';
 
 // not implemented yet module.exports.NodeCrawler        = require("node-opcua-client-crawler").NodeCrawler;

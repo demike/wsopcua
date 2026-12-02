@@ -7,7 +7,9 @@ import { assert } from '../assert';
 import { resolveNodeId, coerceNodeId, NodeId } from '../nodeid/nodeid';
 import { OPCUAClientBase, OpcUaResponse, ErrorCallback, ResponseCallback } from './client_base';
 // type-only: avoids a runtime cycle between client_session and opcua_client
-import type { UserIdentityInfo } from './opcua_client';
+import type { OPCUAClient } from './opcua_client';
+import type { UserIdentity, UserIdentityInfo } from './user_identity';
+import { describeUserIdentity, getSessionUserIdentityInfo } from './user_identity';
 import { StatusCodes } from '../constants/raw_status_codes';
 
 import { ICreateMonitoredItemsRequest } from '../generated/CreateMonitoredItemsRequest';
@@ -196,17 +198,38 @@ export class ClientSession extends SafeEventEmitter<ClientSessionEvent> {
   ) as read_service.AttributeIds[];
 
   /**
-   * the user identity this session was last activated with.
+   * the user this session acts on behalf of, as of its last successful activation, without
+   * secrets. `undefined` while the session has never been activated; it stays readable after the
+   * session has been closed (see {@link closed}).
    *
-   * It has to be remembered: a Server rejects an ActivateSession that moves an
-   * existing Session to a new SecureChannel while changing the UserTokenType
-   * ("Activating a session on a new SecureChannel not allowed with different
-   * UserTokenType"), so every re-activation has to replay the identity the
-   * session was originally activated with.
-   *
-   * `undefined` means "never activated"; an anonymous session stores `null`.
+   * The credentials themselves are kept internally: every re-activation (e.g. after a connection
+   * loss) has to replay them, since a Server rejects an ActivateSession that moves a Session to a
+   * new SecureChannel with a different UserTokenType.
    */
-  userIdentityInfo?: UserIdentityInfo | null;
+  get userIdentity(): UserIdentity | undefined {
+    const userIdentityInfo = getSessionUserIdentityInfo(this);
+    return userIdentityInfo === undefined ? undefined : describeUserIdentity(userIdentityInfo);
+  }
+
+  /**
+   * activates the session with another user identity, see OPCUAClient#changeSessionIdentity.
+   * On failure the session keeps its previous identity.
+   */
+  public changeIdentity(userIdentityInfo: UserIdentityInfo | null, callback: ErrorCallback): void {
+    if (!this._client) {
+      return callback(new Error('the session is not attached to a client'));
+    }
+    (this._client as OPCUAClient).changeSessionIdentity(this, { userIdentityInfo }, (err) =>
+      callback(err ?? null)
+    );
+  }
+
+  public changeIdentityP(userIdentityInfo: UserIdentityInfo | null): Promise<void> {
+    return new Promise((res, rej) => {
+      this.changeIdentity(userIdentityInfo, (err) => (err ? rej(err) : res()));
+    });
+  }
+
   serverCertificate?: Uint8Array;
   serverNonce?: Uint8Array;
   serverSignature?: SignatureData;
