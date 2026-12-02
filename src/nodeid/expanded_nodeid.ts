@@ -1,4 +1,4 @@
-import { NodeId, coerceNodeId } from './nodeid';
+import { NodeId, coerceNodeId, makeNodeId } from './nodeid';
 import { NodeIdType } from '../generated/NodeIdType';
 import { assert } from '../assert';
 
@@ -130,7 +130,23 @@ export function coerceExpandedNodeId(value: any): ExpandedNodeId {
  * @param [namespace=0] {Integer} the namespace
  * @return {ExpandedNodeId}
  */
-export function makeExpandedNodeId(value: any, namespace?: number, namespaceUri?: string) {
+/**
+ * creates an ExpandedNodeId from an identifier value, like {@link makeNodeId} does for a NodeId:
+ * a number gives a numeric id, a GUID string a Guid id, any other string a String id and a
+ * Uint8Array an opaque id. A NodeId or ExpandedNodeId is copied.
+ *
+ * Strings in NodeId syntax ("ns=1;i=5", "nsu=...;s=x", ...) are not parsed: use
+ * {@link coerceExpandedNodeId} for those.
+ *
+ * @example
+ *   makeExpandedNodeId(1000, 2)                                // ns=2;i=1000
+ *   makeExpandedNodeId('myStringID', undefined, 'urn:engel:robot')  // nsu=urn:engel:robot;s=myStringID
+ */
+export function makeExpandedNodeId(
+  value?: ExpandedNodeId | NodeId | Uint8Array | string | number,
+  namespace?: number,
+  namespaceUri?: string
+): ExpandedNodeId {
   if (value === undefined && namespace === undefined) {
     return new ExpandedNodeId(NodeIdType.Numeric, 0, 0, undefined, 0);
   }
@@ -154,12 +170,13 @@ export function makeExpandedNodeId(value: any, namespace?: number, namespaceUri?
     return new ExpandedNodeId(n.identifierType, n.value, n.namespace, namespaceUri, serverIndex);
   }
 
-  const valueInt = parseInt(value, 10);
-  if (!Number.isFinite(valueInt)) {
-    throw new Error(' cannot makeExpandedNodeId out of ' + value);
+  if (typeof value === 'string' && /^(s|g|b|i|ns|nsu|svr|svu)=/.test(value)) {
+    throw new Error(
+      'cannot makeExpandedNodeId out of "' + value + '": please use coerceExpandedNodeId instead'
+    );
   }
-  namespace = namespace || 0;
-  return new ExpandedNodeId(NodeIdType.Numeric, valueInt, namespace, namespaceUri, serverIndex);
+  n = makeNodeId(value ?? 0, namespace);
+  return new ExpandedNodeId(n.identifierType, n.value, n.namespace, namespaceUri, serverIndex);
 }
 
 export function resolveExpandedNodeId<T extends Readonly<NodeId | ExpandedNodeId | undefined>>(

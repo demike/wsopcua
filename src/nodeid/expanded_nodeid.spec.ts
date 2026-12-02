@@ -25,10 +25,58 @@ describe('testing ExpandedNodeId', function () {
     const exnodeId2 = makeExpandedNodeId(exnodeId1);
     expect(exnodeId2.value).toBe(1);
   });
-  it('should throw when calling makeExpandedNodeId with bad argument', function () {
-    expect(function () {
-      const exnodeId2 = makeExpandedNodeId('BAD');
-    }).toThrow();
+  describe('makeExpandedNodeId from an identifier value, like makeNodeId', function () {
+    it('should create a String id from a string', function () {
+      const exnodeId = makeExpandedNodeId('myStringID', undefined, 'urn:engel:robot');
+      expect(exnodeId.identifierType).toBe(NodeIdType.String);
+      expect(exnodeId.value).toBe('myStringID');
+      expect(exnodeId.namespace).toBe(0);
+      expect(exnodeId.namespaceUri).toBe('urn:engel:robot');
+      expect(exnodeId.serverIndex).toBe(0);
+    });
+
+    it('should create a String id in the given namespace', function () {
+      const exnodeId = makeExpandedNodeId('Sensor.Channel', 2);
+      expect(exnodeId.identifierType).toBe(NodeIdType.String);
+      expect(exnodeId.value).toBe('Sensor.Channel');
+      expect(exnodeId.namespace).toBe(2);
+    });
+
+    it('should create a String id from a numeric string, as makeNodeId does', function () {
+      const exnodeId = makeExpandedNodeId('123', 1);
+      expect(exnodeId.identifierType).toBe(NodeIdType.String);
+      expect(exnodeId.value).toBe('123');
+      expect(exnodeId.namespace).toBe(1);
+    });
+
+    it('should create a Numeric id with a namespace uri from a number', function () {
+      const exnodeId = makeExpandedNodeId(1000, undefined, 'urn:engel:robot');
+      expect(exnodeId.identifierType).toBe(NodeIdType.Numeric);
+      expect(exnodeId.value).toBe(1000);
+      expect(exnodeId.namespaceUri).toBe('urn:engel:robot');
+    });
+
+    it('should create a Guid id from a GUID string', function () {
+      const exnodeId = makeExpandedNodeId('09087e75-8e5e-499b-954f-f2a9603db28a', 3);
+      expect(exnodeId.identifierType).toBe(NodeIdType.Guid);
+      expect(exnodeId.value).toBe('09087E75-8E5E-499B-954F-F2A9603DB28A');
+      expect(exnodeId.namespace).toBe(3);
+    });
+
+    it('should create an opaque id from a Uint8Array', function () {
+      const bytes = new Uint8Array([1, 2, 3]);
+      const exnodeId = makeExpandedNodeId(bytes, 4);
+      expect(exnodeId.identifierType).toBe(NodeIdType.ByteString);
+      expect(exnodeId.value).toBe(bytes);
+      expect(exnodeId.namespace).toBe(4);
+    });
+
+    it.each(['i=5', 'ns=1;i=5', 's=x', 'nsu=urn:x;s=y', 'svr=1;i=2'])(
+      'should refer to coerceExpandedNodeId for the NodeId syntax "%s"',
+      function (value) {
+        expect(() => makeExpandedNodeId(value)).toThrow(/coerceExpandedNodeId/);
+      }
+    );
   });
   it('ExpandedNodeId#toString', function () {
     const exnodeId = new ExpandedNodeId(NodeIdType.Numeric, 1, 2, 'namespaceURI', 3);
