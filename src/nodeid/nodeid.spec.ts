@@ -3,7 +3,6 @@ import {
   coerceNodeId,
   makeNodeId,
   resolveNodeId,
-  from_hex,
   build_nodid_indexes_for_class_map,
 } from './nodeid';
 import { assert } from '../assert';
@@ -49,12 +48,12 @@ describe('testing NodeIds', function () {
   });
 
   it('should create a OPAQUE nodeID', function () {
-    const buffer = from_hex('deadbeef');
+    const buffer = Uint8Array.fromHex('deadbeef');
     const nodeId = new NodeId(NodeIdType.ByteString, buffer, 4);
     expect(nodeId.value).toEqual(buffer);
     expect(nodeId.namespace).toBe(4);
     expect(nodeId.identifierType).toBe(NodeIdType.ByteString);
-    expect(nodeId.toString()).toBe('ns=4;b=deadbeef');
+    expect(nodeId.toString()).toBe('ns=4;b=3q2+7w==');
   });
 });
 
@@ -92,34 +91,34 @@ describe('testing coerceNodeId', function () {
   });
 
   it('should coerce a OPAQUE buffer as a BYTESTRING', function () {
-    const buffer = from_hex('b1dedadab0b0abba');
+    const buffer = Uint8Array.fromHex('b1dedadab0b0abba');
     const nodeId = coerceNodeId(buffer);
-    expect(nodeId.toString()).toBe('ns=0;b=b1dedadab0b0abba');
+    expect(nodeId.toString()).toBe('b=sd7a2rCwq7o=');
     expect(nodeId.value).toEqual(buffer);
   });
 
   it('should coerce a OPAQUE buffer in a string ( with namespace ) ', function () {
-    const nodeId = coerceNodeId('ns=0;b=b1dedadab0b0abba');
+    const nodeId = coerceNodeId('ns=0;b=sd7a2rCwq7o=');
     expect(nodeId.identifierType).toBe(NodeIdType.ByteString);
-    expect(nodeId.toString()).toBe('ns=0;b=b1dedadab0b0abba');
-    expect(nodeId.value).toEqual(from_hex('b1dedadab0b0abba'));
+    expect(nodeId.toString()).toBe('b=sd7a2rCwq7o=');
+    expect(nodeId.value).toEqual(Uint8Array.fromHex('b1dedadab0b0abba'));
   });
   it('should coerce a OPAQUE buffer in a string ( without namespace ) ', function () {
-    const nodeId = coerceNodeId('b=b1dedadab0b0abba');
+    const nodeId = coerceNodeId('b=sd7a2rCwq7o=');
     expect(nodeId.identifierType).toBe(NodeIdType.ByteString);
-    expect(nodeId.toString()).toBe('ns=0;b=b1dedadab0b0abba');
-    expect(nodeId.value).toEqual(from_hex('b1dedadab0b0abba'));
+    expect(nodeId.toString()).toBe('b=sd7a2rCwq7o=');
+    expect(nodeId.value).toEqual(Uint8Array.fromHex('b1dedadab0b0abba'));
   });
 
-  it('should zero-pad OPAQUE bytes below 0x10 in toString', function () {
+  it('should write OPAQUE identifiers in base64', function () {
     const nodeId = new NodeId(NodeIdType.ByteString, new Uint8Array([0x01, 0x41, 0xff]), 2);
-    expect(nodeId.toString()).toBe('ns=2;b=0141ff');
+    expect(nodeId.toString()).toBe('ns=2;b=AUH/');
   });
 
   it('should round trip an OPAQUE nodeId with low and high bytes through its string', function () {
     const bytes = new Uint8Array([0x00, 0x01, 0x0f, 0x10, 0xff]);
     const nodeId = new NodeId(NodeIdType.ByteString, bytes, 3);
-    expect(nodeId.toString()).toBe('ns=3;b=00010f10ff');
+    expect(nodeId.toString()).toBe('ns=3;b=AAEPEP8=');
 
     const coerced = coerceNodeId(nodeId.toString());
     expect(coerced.identifierType).toBe(NodeIdType.ByteString);
@@ -154,24 +153,24 @@ describe('testing coerceNodeId', function () {
     expect(coerced.isEmpty()).toBe(true);
     expect(coerced.toString()).toBe('ns=1;b=<null>');
 
-    expect(coerceNodeId('b=<null>').toString()).toBe('ns=0;b=<null>');
+    expect(coerceNodeId('b=<null>').toString()).toBe('b=<null>');
   });
   it('should coerce a GUID node id (without namespace)', function () {
     const nodeId = coerceNodeId('g=1E14849E-3744-470d-8C7B-5F9110C2FA32');
     expect(nodeId.identifierType).toBe(NodeIdType.Guid);
-    expect(nodeId.toString()).toBe('ns=0;g=1E14849E-3744-470D-8C7B-5F9110C2FA32');
+    expect(nodeId.toString()).toBe('g=1E14849E-3744-470D-8C7B-5F9110C2FA32');
     expect(nodeId.value).toBe('1E14849E-3744-470D-8C7B-5F9110C2FA32');
   });
   it('should coerce a GUID node id (with namespace)', function () {
     const nodeId = coerceNodeId('ns=0;g=1E14849E-3744-470d-8C7B-5F9110C2FA32');
     expect(nodeId.identifierType).toBe(NodeIdType.Guid);
-    expect(nodeId.toString()).toBe('ns=0;g=1E14849E-3744-470D-8C7B-5F9110C2FA32');
+    expect(nodeId.toString()).toBe('g=1E14849E-3744-470D-8C7B-5F9110C2FA32');
     expect(nodeId.value).toBe('1E14849E-3744-470D-8C7B-5F9110C2FA32');
   });
   it('should coerce a GUID node id (with lower case)', function () {
     const nodeId = coerceNodeId('ns=0;g=1e14849e-3744-470d-8c7b-5f9110c2fa32');
     expect(nodeId.identifierType).toBe(NodeIdType.Guid);
-    expect(nodeId.toString()).toBe('ns=0;g=1E14849E-3744-470D-8C7B-5F9110C2FA32');
+    expect(nodeId.toString()).toBe('g=1E14849E-3744-470D-8C7B-5F9110C2FA32');
     expect(nodeId.value).toBe('1E14849E-3744-470D-8C7B-5F9110C2FA32');
   });
 
@@ -233,7 +232,7 @@ describe('testing coerceNodeId', function () {
 
   it('should convert an empty NodeId to  <empty nodeid> string', function () {
     const empty_nodeId = makeNodeId(0, 0);
-    expect(empty_nodeId.toString()).toBe('ns=0;i=0');
+    expect(empty_nodeId.toString()).toBe('i=0');
   });
 
   it('should coerce a string nodeid containing special characters', function () {
@@ -376,33 +375,33 @@ describe('testing resolveNodeId', function () {
   it("should resolve RootFolder to 'ns=0;i=84' ", function () {
     const ref_nodeId = new NodeId(NodeIdType.Numeric, 84, 0);
     expect(resolveNodeId('RootFolder')).toEqual(ref_nodeId);
-    expect(resolveNodeId('RootFolder').toString()).toBe('ns=0;i=84');
+    expect(resolveNodeId('RootFolder').toString()).toBe('i=84');
   });
 
   it("should resolve ObjectsFolder to 'ns=0;i=85' ", function () {
     const ref_nodeId = new NodeId(NodeIdType.Numeric, 85, 0);
     expect(resolveNodeId('ObjectsFolder')).toEqual(ref_nodeId);
-    expect(resolveNodeId('ObjectsFolder').toString()).toBe('ns=0;i=85');
+    expect(resolveNodeId('ObjectsFolder').toString()).toBe('i=85');
   });
 
   // Variable
   it("should resolve ServerType_NamespaceArray to 'ns=0;i=2006' ", function () {
-    expect(resolveNodeId('ServerType_NamespaceArray').toString()).toBe('ns=0;i=2006');
+    expect(resolveNodeId('ServerType_NamespaceArray').toString()).toBe('i=2006');
   });
 
   // ObjectType
   it("should resolve FolderType to 'ns=0;i=61' ", function () {
-    expect(resolveNodeId('FolderType').toString()).toBe('ns=0;i=61');
+    expect(resolveNodeId('FolderType').toString()).toBe('i=61');
   });
 
   // VariableType
   it("should resolve AnalogItemType to 'ns=0;i=2368' ", function () {
-    expect(resolveNodeId('AnalogItemType').toString()).toBe('ns=0;i=2368');
+    expect(resolveNodeId('AnalogItemType').toString()).toBe('i=2368');
   });
 
   // ReferenceType
   it("should resolve HierarchicalReferences to 'ns=0;i=33' ", function () {
-    expect(resolveNodeId('HierarchicalReferences').toString()).toBe('ns=0;i=33');
+    expect(resolveNodeId('HierarchicalReferences').toString()).toBe('i=33');
   });
 });
 
@@ -417,7 +416,7 @@ describe('testing NodeId coercing bug ', function () {
 describe('testing NodeId.displayText', function () {
   it('should provide a richer display text when nodeid is known', function () {
     const ref_nodeId = new NodeId(NodeIdType.Numeric, 85, 0);
-    expect(ref_nodeId.displayText()).toBe('ObjectsFolder (ns=0;i=85)');
+    expect(ref_nodeId.displayText()).toBe('ObjectsFolder (i=85)');
   });
 });
 
@@ -432,5 +431,44 @@ describe('issue#372 coercing & making nodeid string containing semi-column', fun
     const nodeId = makeNodeId('my;nodeid;with;semicolum');
     expect(nodeId.identifierType).toBe(NodeIdType.String);
     expect(nodeId.value).toBe('my;nodeid;with;semicolum');
+  });
+});
+
+describe('NodeId string format (OPC UA Part 6 §5.1.12)', function () {
+  it.each(['i=13', 'ns=10;i=12345', 'ns=2;s=Demo', 'g=09087E75-8E5E-499B-954F-F2A9603DB28A'])(
+    'should write the spec form %s and read it back',
+    function (text) {
+      expect(coerceNodeId(text).toString()).toBe(text);
+    }
+  );
+
+  it('should leave out namespace 0', function () {
+    expect(new NodeId(NodeIdType.Numeric, 85, 0).toString()).toBe('i=85');
+    expect(JSON.stringify({ nodeId: new NodeId(NodeIdType.Numeric, 12, 0) })).toBe(
+      '{"nodeId":"i=12"}'
+    );
+  });
+
+  it('should still read an explicit ns=0', function () {
+    const nodeId = coerceNodeId('ns=0;i=85');
+    expect(nodeId.namespace).toBe(0);
+    expect(nodeId.value).toBe(85);
+    expect(nodeId.toString()).toBe('i=85');
+  });
+
+  it('should read the base64 opaque identifier of the spec example', function () {
+    const nodeId = coerceNodeId('b=M/RbKBsRVkePCePcx24oRA==');
+    expect(nodeId.identifierType).toBe(NodeIdType.ByteString);
+    expect(nodeId.value).toEqual(Uint8Array.fromHex('33f45b281b1156478f09e3dcc76e2844'));
+    expect(nodeId.toString()).toBe('b=M/RbKBsRVkePCePcx24oRA==');
+  });
+
+  it('should reject an opaque identifier that is not base64 instead of guessing its bytes', function () {
+    expect(() => coerceNodeId('ns=1;b=*not base64*')).toThrow();
+  });
+
+  it('should percent encode a ";" in the namespace uri written for a namespace array', function () {
+    const nodeId = new NodeId(NodeIdType.Numeric, 5, 1);
+    expect(nodeId.toString(['http://opcfoundation.org/UA/', 'urn:a;b'])).toBe('nsu=urn:a%3Bb;i=5');
   });
 });

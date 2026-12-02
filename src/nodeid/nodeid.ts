@@ -64,74 +64,52 @@ export class NodeId {
   }
 
   /**
-   * get the string representation of the nodeID.
+   * the string representation of the NodeId, as defined in OPC UA Part 6 §5.1.12:
    *
-   * @example
+   *    "i=85"          namespace 0 is left out
+   *    "ns=2;s=Demo"
+   *    "ns=1;g=09087E75-8E5E-499B-954F-F2A9603DB28A"
+   *    "ns=3;b=AUH/"   opaque identifiers are base64 encoded ("b=<null>" for a null one)
    *
-   * by default, toString will return the "ns=" representation
+   * With a namespaceArray the namespace is written as its uri instead of its index, with any
+   * ";" in the uri percent encoded:
    *
-   *    ``` javascript
-   *    var nodeid = new NodeId(NodeIdType.NUMERIC, 123,1);
-   *    console.log(nodeid.toString());
-   *    ```
-   *
-   *    ```
-   *    >"ns=1;i=123"
-   *    ```
-   * @example
-   *
-   *  toString can also be used to make the nsu= version of the nodeid.
-   *
-   *  ```javascript
-   *  const namespaceArray = ["http://opcfoundation.com/UA/","http://mynamespace2"];
-   *  const nodeid = new NodeId(NodeIdType.STRING, "Hello",1);
-   *  console.log(nodeid.toString({namespaceArray}));
-   *  ```
-   *  ```
-   *  >"nsu=http://mynamespace;i=123"
-   *  ```
-   *
+   *    new NodeId(NodeIdType.Numeric, 123, 1).toString(["http://opcfoundation.org/UA/", "http://mynamespace"])
+   *    > "nsu=http://mynamespace;i=123"
    */
   toString(namespaceArray?: string[]): string {
-    const namespaceStr: string = namespaceArray
-      ? this.namespace === 0
-        ? ''
-        : `nsu=${
-            namespaceArray[this.namespace] || `<unknown namespace with index ${this.namespace}>`
-          };`
+    if (this.namespace === 0) {
+      return this.identifierToString();
+    }
+    const namespaceStr = namespaceArray
+      ? `nsu=${encodeNamespaceUri(
+          namespaceArray[this.namespace] || `<unknown namespace with index ${this.namespace}>`
+        )};`
       : `ns=${this.namespace};`;
+    return namespaceStr + this.identifierToString();
+  }
 
-    let valueStr;
+  /**
+   * the identifier part of the string representation, without the namespace:
+   * "i=85", "s=Demo", "g=...", "b=..." (see {@link toString})
+   */
+  identifierToString(): string {
     switch (this.identifierType) {
       case NodeIdType.Numeric:
-        valueStr = 'i=' + this.value;
-        break;
+        return 'i=' + this.value;
       case NodeIdType.String:
-        valueStr = 's=' + this.value;
-        break;
+        return 's=' + this.value;
       case NodeIdType.Guid:
-        valueStr = 'g=' + normalizeGuid(this.value as string);
-        break;
+        return 'g=' + normalizeGuid(this.value as string);
       default:
         assert(
           this.identifierType === NodeIdType.ByteString,
           'invalid identifierType in NodeId : ' + this.identifierType
         );
-        if (this.value) {
-          valueStr =
-            'b=' +
-            Array.prototype.map
-              .call(new Uint8Array(this.value as Uint8Array), (x: number) =>
-                x.toString(16).padStart(2, '0')
-              )
-              .join('');
-        } else {
-          valueStr = 'b=' + NULL_BYTESTRING_LITERAL;
-        }
-        break;
+        return this.value
+          ? 'b=' + new Uint8Array(this.value as Uint8Array).toBase64()
+          : 'b=' + NULL_BYTESTRING_LITERAL;
     }
-
-    return namespaceStr + valueStr;
   }
 
   /**
@@ -374,27 +352,22 @@ export function resolveNodeId(
   return nodeId;
 }
 
-export function from_hex(str: string): Uint8Array {
-  const size = str.length / 2,
-    buf = new Uint8Array(size);
-  let character = '';
+/**
+ * percent encodes the ";" of a namespace uri, which would end the uri in a NodeId string
+ * (OPC UA Part 6 §5.1.12)
+ */
+export function encodeNamespaceUri(uri: string): string {
+  return uri.replace(/;/g, '%3B');
+}
 
-  for (let i = 0, len = str.length; i < len; ++i) {
-    character += str.charAt(i);
-
-    if (i > 0 && i % 2 === 1) {
-      // eslint-disable-next-line no-bitwise
-      buf[i >>> 1] = parseInt(character, 16);
-      character = '';
-    }
-  }
-
-  return buf;
+/** reverses {@link encodeNamespaceUri} */
+export function decodeNamespaceUri(uri: string): string {
+  return uri.replace(/%3B/gi, ';');
 }
 
 function parseByteStringIdentifier(str: string): Uint8Array | undefined {
-  // keep a null identifier null instead of hex-decoding the literal '<null>'
-  return str === NULL_BYTESTRING_LITERAL ? undefined : from_hex(str);
+  // opaque identifiers are base64 encoded (OPC UA Part 6 §5.1.12); '<null>' is a null identifier
+  return str === NULL_BYTESTRING_LITERAL ? undefined : Uint8Array.fromBase64(str);
 }
 
 const rege_ns_i = /ns=([0-9]+);i=([0-9]+)/;
