@@ -162,7 +162,7 @@ describe('Browse-Read-Write Services', function () {
       session.readAllAttributes(RootFolderNodeId, function (err, data) {
         try {
           expect(err).toBeFalsy();
-          expect(data.nodeId.toString()).toEqual('ns=0;i=84');
+          expect(data.nodeId.toString()).toEqual('i=84');
           expect(
             data.statusCode === undefined || data.statusCode === StatusCodes.Good
           ).toBeTruthy();
@@ -381,7 +381,7 @@ describe('Browse-Read-Write Services', function () {
             );
             expect(foundNode.length).toEqual(1);
             expect(foundNode[0].browseName.name).toEqual('Server');
-            expect(foundNode[0].nodeId.toString()).toEqual('ns=0;i=2253');
+            expect(foundNode[0].nodeId.toString()).toEqual('i=2253');
             resolve();
           } else {
             reject(err);

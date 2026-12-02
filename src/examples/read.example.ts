@@ -43,7 +43,7 @@ export async function readExample(session: ClientSession) {
     "writeMask":0,
     "userWriteMask":0,
     "value":"OPCUA",
-    "dataType":"ns=0;i=12",
+    "dataType":"i=12",
     "valueRank":-1,
     "arrayDimensions":null,
     "accessLevel":3,

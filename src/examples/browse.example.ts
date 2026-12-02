@@ -9,8 +9,8 @@ export async function browseExample(session: ClientSession) {
   }
   /**
    * 'references of RootFolder :'
-   * '   -> Objects: ns=0;i=85'
-   * '   -> Types: ns=0;i=86'
-   * '   -> Views: ns=0;i=87'
+   * '   -> Objects: i=85'
+   * '   -> Types: i=86'
+   * '   -> Views: i=87'
    */
 }

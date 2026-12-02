@@ -171,7 +171,7 @@ export async function readExample(session: ClientSession) {
     "writeMask":0,
     "userWriteMask":0,
     "value":"OPCUA",
-    "dataType":"ns=0;i=12",
+    "dataType":"i=12",
     "valueRank":-1,
     "arrayDimensions":null,
     "accessLevel":3,
@@ -200,9 +200,9 @@ export async function browseExample(session: ClientSession) {
   }
   /**
    * 'references of RootFolder :'
-   * '   -> Objects: ns=0;i=85'
-   * '   -> Types: ns=0;i=86'
-   * '   -> Views: ns=0;i=87'
+   * '   -> Objects: i=85'
+   * '   -> Types: i=86'
+   * '   -> Views: i=87'
    */
 }
 

@@ -1,4 +1,4 @@
-import { NodeId, coerceNodeId, makeNodeId } from './nodeid';
+import { NodeId, coerceNodeId, makeNodeId, encodeNamespaceUri, decodeNamespaceUri } from './nodeid';
 import { NodeIdType } from '../generated/NodeIdType';
 import { assert } from '../assert';
 
@@ -59,14 +59,15 @@ export class ExpandedNodeId extends NodeId {
   }
 
   /**
-   * @method toString
-   * @return {string}
+   * the string representation, as defined in OPC UA Part 6 §5.1.12:
+   * "[svr=<serverIndex>;]<node-id>", where the node id is written with its namespace uri
+   * ("nsu=<uri>;i=5", any ";" in the uri percent encoded) when it has one, instead of its
+   * namespace index: the index is only meaningful for one server.
    */
   toString(): string {
-    let str = super.toString();
-    if (this.namespaceUri) {
-      str = 'nsu=' + this.namespaceUri + ';' + str;
-    }
+    let str = this.namespaceUri
+      ? 'nsu=' + encodeNamespaceUri(this.namespaceUri) + ';' + this.identifierToString()
+      : super.toString();
     if (this.serverIndex) {
       str = 'svr=' + this.serverIndex + ';' + str;
     }
@@ -106,7 +107,12 @@ export function coerceExpandedNodeId(value: any): ExpandedNodeId {
 
     if (value.substring(0, 4) === 'nsu=') {
       const idStart = value.indexOf(';');
-      namespaceUri = value.substring(4, idStart);
+      if (idStart < 0) {
+        throw new Error(
+          'String cannot be coerced to an ExpandedNodeId (missing identifier) : ' + value
+        );
+      }
+      namespaceUri = decodeNamespaceUri(value.substring(4, idStart));
       // check for valid namespace uri (a number would be wrong here)
       assert(isNaN(namespaceUri as any), 'nsu should not be a number did you mean ns=...');
 

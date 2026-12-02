@@ -13,7 +13,7 @@ describe('testing ExpandedNodeId', function () {
     expect(exnodeId.namespace).toBe(0);
     expect(exnodeId.namespaceUri).toBeUndefined();
     expect(exnodeId.serverIndex).toBe(0);
-    expect(exnodeId.toString()).toBe('ns=0;i=1');
+    expect(exnodeId.toString()).toBe('i=1');
   });
 
   it('should create a ExpandedNodeId from a integer', function () {
@@ -84,7 +84,7 @@ describe('testing ExpandedNodeId', function () {
     expect(exnodeId.namespace).toBe(2);
     expect(exnodeId.namespaceUri).toBe('namespaceURI');
     expect(exnodeId.serverIndex).toBe(3);
-    expect(exnodeId.toString()).toBe('svr=3;nsu=namespaceURI;ns=2;i=1');
+    expect(exnodeId.toString()).toBe('svr=3;nsu=namespaceURI;i=1');
   });
 
   it('should create a ExpandedNodeId from a NodeId', function () {
@@ -102,27 +102,27 @@ describe('testing ExpandedNodeId', function () {
 
   it("coerceExpandedNodeId should coerce 'i=10'", function () {
     const exNodeId = coerceExpandedNodeId('ns=0;i=10');
-    expect(exNodeId.toString()).toBe('ns=0;i=10');
+    expect(exNodeId.toString()).toBe('i=10');
   });
   it('coerceExpandedNodeId should coerce an ExpandedNodeId', function () {
     const exNodeId = coerceExpandedNodeId('ns=0;i=10');
     const exNodeId2 = coerceExpandedNodeId(exNodeId);
-    expect(exNodeId2.toString()).toBe('ns=0;i=10');
+    expect(exNodeId2.toString()).toBe('i=10');
   });
 
   it('coerceExpandedNodeId should coerce a string with nsu="testuri"', function () {
     const exNodeId = coerceExpandedNodeId('nsu=testuri;i=10');
-    expect(exNodeId.toString()).toBe('nsu=testuri;ns=0;i=10');
+    expect(exNodeId.toString()).toBe('nsu=testuri;i=10');
   });
 
   it('coerceExpandedNodeId should coerce a string with svr=2', function () {
     const exNodeId = coerceExpandedNodeId('svr=2;i=10');
-    expect(exNodeId.toString()).toBe('svr=2;ns=0;i=10');
+    expect(exNodeId.toString()).toBe('svr=2;i=10');
   });
 
   it('coerceExpandedNodeId should coerce a string with svr=2 and nsu="testuri"', function () {
     const exNodeId = coerceExpandedNodeId('svr=2;nsu=testuri;i=10');
-    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;ns=0;i=10');
+    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;i=10');
   });
   it('coerceExpandedNodeId should coerce a string with svr=2 and nsu="testuri" and ns=3', function () {
     const exNodeId = coerceExpandedNodeId('svr=2;nsu=testuri;ns=3;i=10');
@@ -131,7 +131,7 @@ describe('testing ExpandedNodeId', function () {
     expect(exNodeId.serverIndex).toBe(2);
     expect(exNodeId.identifierType).toBe(NodeIdType.Numeric);
     expect(exNodeId.value).toBe(10);
-    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;ns=3;i=10');
+    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;i=10');
   });
 
   it('ExpandedNodeId#toString should zero-pad OPAQUE bytes below 0x10', function () {
@@ -140,7 +140,7 @@ describe('testing ExpandedNodeId', function () {
       new Uint8Array([0x01, 0x41, 0xff]),
       2
     );
-    expect(exNodeId.toString()).toBe('ns=2;b=0141ff');
+    expect(exNodeId.toString()).toBe('ns=2;b=AUH/');
     expect(coerceExpandedNodeId(exNodeId.toString()).value).toEqual(
       new Uint8Array([0x01, 0x41, 0xff])
     );
@@ -149,11 +149,13 @@ describe('testing ExpandedNodeId', function () {
   it('coerceExpandedNodeId should round trip an OPAQUE ExpandedNodeId with nsu and svr', function () {
     const bytes = new Uint8Array([0x00, 0x01, 0x0f, 0x10, 0xff]);
     const exNodeId = new ExpandedNodeId(NodeIdType.ByteString, bytes, 3, 'testuri', 2);
-    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;ns=3;b=00010f10ff');
+    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;b=AAEPEP8=');
 
     const coerced = coerceExpandedNodeId(exNodeId.toString());
     expect(coerced.identifierType).toBe(NodeIdType.ByteString);
-    expect(coerced.namespace).toBe(3);
+    // with a namespace uri only the uri is written (OPC UA Part 6 §5.1.12): the round trip gives
+    // an equivalent id, resolvable to the index with resolveExpandedNodeId
+    expect(coerced.namespace).toBe(0);
     expect(coerced.namespaceUri).toBe('testuri');
     expect(coerced.serverIndex).toBe(2);
     expect(coerced.value).toEqual(bytes);
@@ -186,7 +188,7 @@ describe('testing ExpandedNodeId', function () {
     };
 
     const exNodeId = coerceExpandedNodeId(obj);
-    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;ns=0;i=10');
+    expect(exNodeId.toString()).toBe('svr=2;nsu=testuri;i=10');
   });
 });
 
@@ -214,5 +216,50 @@ describe('resolveExpandedNodeId', function () {
   it('should return undefined if no nodeId is given', () => {
     const result = resolveExpandedNodeId(undefined);
     expect(result).toBeUndefined();
+  });
+});
+
+describe('ExpandedNodeId string format (OPC UA Part 6 §5.1.12)', function () {
+  it('should write the namespace uri instead of the namespace index', function () {
+    expect(new ExpandedNodeId(NodeIdType.Numeric, 7, 3, 'urn:x').toString()).toBe('nsu=urn:x;i=7');
+    expect(new ExpandedNodeId(NodeIdType.String, 'abc', 0, 'urn:x').toString()).toBe(
+      'nsu=urn:x;s=abc'
+    );
+  });
+
+  it('should still read a namespace index next to the uri', function () {
+    const exNodeId = coerceExpandedNodeId('nsu=urn:x;ns=3;i=7');
+    expect(exNodeId.namespaceUri).toBe('urn:x');
+    expect(exNodeId.namespace).toBe(3);
+    expect(exNodeId.toString()).toBe('nsu=urn:x;i=7');
+  });
+
+  it('should percent encode a ";" in the namespace uri and decode it again', function () {
+    const exNodeId = new ExpandedNodeId(NodeIdType.Numeric, 5, 0, 'urn:a;b');
+    expect(exNodeId.toString()).toBe('nsu=urn:a%3Bb;i=5');
+
+    const coerced = coerceExpandedNodeId(exNodeId.toString());
+    expect(coerced.namespaceUri).toBe('urn:a;b');
+    expect(coerced.value).toBe(5);
+  });
+
+  it('should read and write the spec example with an encoded uri and an opaque identifier', function () {
+    const text = 'nsu=tag:acme.com,2023:schemas:data#off%3B;b=M/RbKBsRVkePCePcx24oRA==';
+    const exNodeId = coerceExpandedNodeId(text);
+    expect(exNodeId.namespaceUri).toBe('tag:acme.com,2023:schemas:data#off;');
+    expect(exNodeId.value).toEqual(Uint8Array.fromHex('33f45b281b1156478f09e3dcc76e2844'));
+    expect(exNodeId.toString()).toBe(text);
+  });
+
+  it('should read the spec example with a server index', function () {
+    const exNodeId = coerceExpandedNodeId('svr=1;nsu=http://widgets.com/schemas/hello;s=水 World');
+    expect(exNodeId.serverIndex).toBe(1);
+    expect(exNodeId.namespaceUri).toBe('http://widgets.com/schemas/hello');
+    expect(exNodeId.value).toBe('水 World');
+    expect(exNodeId.toString()).toBe('svr=1;nsu=http://widgets.com/schemas/hello;s=水 World');
+  });
+
+  it('should reject a namespace uri without an identifier', function () {
+    expect(() => coerceExpandedNodeId('nsu=urn:x')).toThrow(/missing identifier/);
   });
 });

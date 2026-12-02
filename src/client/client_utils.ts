@@ -311,8 +311,12 @@ export function readHistoryServerCapabilities(
       return callback(null);
     }
     const historyServerCapabilitiesNodeId = result.targets[0].targetId;
-    // (should be ns=0;i=11192)
-    assert(historyServerCapabilitiesNodeId.toString() === 'ns=0;i=11192');
+    // (should be i=11192, i.e. ObjectIds.HistoryServerCapabilities)
+    assert(
+      historyServerCapabilitiesNodeId.namespace === 0 &&
+        historyServerCapabilitiesNodeId.value === 11192,
+      'unexpected HistoryServerCapabilities node: ' + historyServerCapabilitiesNodeId.toString()
+    );
 
     // -------------------------
     const properties = [
