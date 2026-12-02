@@ -8,6 +8,7 @@ import { ResponseHeader } from '../generated/ResponseHeader';
 import { AnonymousIdentityToken } from '../service-session';
 import { SignatureData } from '../generated/SignatureData';
 import { StatusCodes } from '../constants/raw_status_codes';
+import { getSessionUserIdentityInfo, setSessionUserIdentityInfo } from './user_identity';
 
 const JOHN: UserIdentityInfo = { userName: 'john', password: 'john_pw' };
 
@@ -66,12 +67,12 @@ describe('session identity across re-activation', function () {
     const { client } = makeClient();
     const session = makeSession(client);
 
-    expect(session.userIdentityInfo).toBeUndefined();
+    expect(getSessionUserIdentityInfo(session)).toBeUndefined();
 
     const err = await activate(client, session, { userIdentityInfo: JOHN });
 
     expect(err).toBeNull();
-    expect(session.userIdentityInfo).toEqual(JOHN);
+    expect(getSessionUserIdentityInfo(session)).toEqual(JOHN);
   });
 
   it('should record an anonymous activation as null rather than leaving it unset', async function () {
@@ -80,7 +81,7 @@ describe('session identity across re-activation', function () {
 
     await activate(client, session, null);
 
-    expect(session.userIdentityInfo).toBeNull();
+    expect(getSessionUserIdentityInfo(session)).toBeNull();
   });
 
   // A server refuses to move an existing session to a new SecureChannel while
@@ -98,7 +99,7 @@ describe('session identity across re-activation', function () {
 
     expect(createUserIdentityToken).toHaveBeenCalledTimes(2);
     expect(identityOfCall(createUserIdentityToken, 1)).toEqual(JOHN);
-    expect(session.userIdentityInfo).toEqual(JOHN);
+    expect(getSessionUserIdentityInfo(session)).toEqual(JOHN);
   });
 
   it('should replay the remembered identity when options carry no userIdentityInfo', async function () {
@@ -119,7 +120,7 @@ describe('session identity across re-activation', function () {
     await activate(client, session, { userIdentityInfo: null });
 
     expect(identityOfCall(createUserIdentityToken, 1)).toBeNull();
-    expect(session.userIdentityInfo).toBeNull();
+    expect(getSessionUserIdentityInfo(session)).toBeNull();
   });
 
   it('should keep the previous identity when an activation fails', async function () {
@@ -144,7 +145,7 @@ describe('session identity across re-activation', function () {
     const err = await activate(client, session, { userIdentityInfo: null });
 
     expect(err).toBeInstanceOf(Error);
-    expect(session.userIdentityInfo).toEqual(JOHN);
+    expect(getSessionUserIdentityInfo(session)).toEqual(JOHN);
   });
 });
 
@@ -160,7 +161,7 @@ describe('reconnection re-activation', function () {
   it('should call _activateSession with an options argument and a callback', function () {
     const { client } = makeClient();
     const session = makeSession(client);
-    session.userIdentityInfo = JOHN;
+    setSessionUserIdentityInfo(session, JOHN);
 
     // record the arguments without running the activation itself
     const activateSession = vi
@@ -199,5 +200,210 @@ describe('reconnection re-activation', function () {
 
     expect(createUserIdentityToken).toHaveBeenCalledTimes(2);
     expect(identityOfCall(createUserIdentityToken, 1)).toEqual(JOHN);
+  });
+});
+
+describe('session.userIdentity', function () {
+  afterEach(function () {
+    vi.restoreAllMocks();
+  });
+
+  it('should be undefined while the session has never been activated', function () {
+    const { client } = makeClient();
+    expect(makeSession(client).userIdentity).toBeUndefined();
+  });
+
+  it('should describe a user name identity without its password', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client);
+
+    await activate(client, session, { userIdentityInfo: JOHN });
+
+    expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+  });
+
+  it('should describe anonymous and issued identities', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client);
+
+    await activate(client, session, null);
+    expect(session.userIdentity).toEqual({ type: 'anonymous' });
+
+    await activate(client, session, { userIdentityInfo: { tokenData: new Uint8Array([1, 2]) } });
+    expect(session.userIdentity).toEqual({ type: 'issued' });
+  });
+
+  it('should not keep the credentials on the session object', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client);
+
+    await activate(client, session, { userIdentityInfo: JOHN });
+
+    const holdsPassword = Object.values(session).some(
+      (value) => value && typeof value === 'object' && value.password === 'john_pw'
+    );
+    expect(holdsPassword).toBe(false);
+    expect('userIdentityInfo' in session).toBe(false);
+  });
+
+  it('should keep its own copy of the credentials', async function () {
+    const { client, createUserIdentityToken } = makeClient();
+    const session = makeSession(client);
+    const identity = { userName: 'john', password: 'john_pw' };
+
+    await activate(client, session, { userIdentityInfo: identity });
+    // the application reuses or clears its object afterwards
+    identity.password = '';
+    await activate(client, session, null);
+
+    expect(identityOfCall(createUserIdentityToken, 1)).toEqual(JOHN);
+  });
+
+  it('should stay readable after the session has been closed', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client);
+    await activate(client, session, { userIdentityInfo: JOHN });
+
+    session.emitCloseEvent(StatusCodes.Good);
+
+    expect(session.closed).toBe(true);
+    expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+  });
+});
+
+describe('ActivateSession results', function () {
+  afterEach(function () {
+    vi.restoreAllMocks();
+  });
+
+  it('should treat a Good result other than plain Good as a successful activation', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client, StatusCodes.GoodCompletesAsynchronously);
+
+    const err = await activate(client, session, { userIdentityInfo: JOHN });
+
+    expect(err).toBeNull();
+    expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+  });
+
+  it('should not treat an Uncertain result as a successful activation', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client, StatusCodes.Uncertain);
+
+    const err = await activate(client, session, { userIdentityInfo: JOHN });
+
+    expect(err).toBeInstanceOf(Error);
+    expect(session.userIdentity).toBeUndefined();
+  });
+
+  it('should validate the server nonce of the response and restore the previous client', async function () {
+    const { client } = makeClient();
+    const previousClient = new OPCUAClient({});
+    const session = new ClientSession(previousClient);
+    vi.spyOn(session, 'performMessageTransaction').mockImplementation((...args: any[]) =>
+      (args[1] as (err: Error | null, response: unknown) => void)(
+        null,
+        new ActivateSessionResponse({
+          responseHeader: new ResponseHeader({ serviceResult: StatusCodes.Good }),
+          // too short: a server nonce has at least 32 bytes
+          serverNonce: new Uint8Array(8),
+        })
+      )
+    );
+
+    const err = await activate(client, session, { userIdentityInfo: JOHN });
+
+    expect(err?.message).toMatch(/Invalid server Nonce/);
+    expect(session.client).toBe(previousClient);
+    expect(session.userIdentity).toBeUndefined();
+  });
+});
+
+describe('user identity tokens', function () {
+  afterEach(function () {
+    vi.restoreAllMocks();
+  });
+
+  function createToken(userIdentityInfo: unknown) {
+    const client = new OPCUAClient({});
+    const session = new ClientSession(client);
+    return new Promise<Error | null>((resolve) =>
+      (client as any).createUserIdentityToken(session, userIdentityInfo, (err: Error | null) =>
+        resolve(err)
+      )
+    );
+  }
+
+  it('should reject an X509 identity instead of activating anonymously', async function () {
+    const err = await createToken({ certificateData: new Uint8Array([1, 2, 3]) });
+    expect(err?.message).toMatch(/X509 user identities are not supported/);
+  });
+
+  it('should not log the password of an invalid identity', async function () {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    const err = await createToken({ password: 'top-secret' });
+
+    expect(err?.message).toMatch(/Invalid userIdentityToken with the fields password/);
+    expect(err?.message).not.toMatch(/top-secret/);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/top-secret/);
+  });
+});
+
+describe('session.changeIdentity', function () {
+  afterEach(function () {
+    vi.restoreAllMocks();
+  });
+
+  it('should activate the session with the new identity', async function () {
+    const { client, createUserIdentityToken } = makeClient();
+    const session = makeSession(client);
+    await activate(client, session, { userIdentityInfo: JOHN });
+
+    await session.changeIdentityP({ userName: 'jane', password: 'jane_pw' });
+
+    expect(identityOfCall(createUserIdentityToken, 1)).toEqual({
+      userName: 'jane',
+      password: 'jane_pw',
+    });
+    expect(session.userIdentity).toEqual({ type: 'userName', userName: 'jane' });
+  });
+
+  it('should activate the same user again like any other identity', async function () {
+    const { client, createUserIdentityToken } = makeClient();
+    const session = makeSession(client);
+    await activate(client, session, { userIdentityInfo: JOHN });
+
+    await session.changeIdentityP(JOHN);
+
+    expect(createUserIdentityToken).toHaveBeenCalledTimes(2);
+    expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+  });
+
+  it('should reject and keep the previous identity when the server refuses the new one', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client);
+    await activate(client, session, { userIdentityInfo: JOHN });
+    vi.spyOn(session, 'performMessageTransaction').mockImplementation((...args: any[]) =>
+      (args[1] as (err: Error | null, response: unknown) => void)(
+        null,
+        new ActivateSessionResponse({
+          responseHeader: new ResponseHeader({ serviceResult: StatusCodes.BadUserAccessDenied }),
+        })
+      )
+    );
+
+    await expect(session.changeIdentityP({ userName: 'jane', password: 'x' })).rejects.toThrow(
+      /BadUserAccessDenied/
+    );
+    expect(session.userIdentity).toEqual({ type: 'userName', userName: 'john' });
+  });
+
+  it('should reject when the session is not attached to a client', async function () {
+    const { client } = makeClient();
+    const session = makeSession(client);
+    session.client = null;
+
+    await expect(session.changeIdentityP(JOHN)).rejects.toThrow(/not attached to a client/);
   });
 });
