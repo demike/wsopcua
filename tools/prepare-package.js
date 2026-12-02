@@ -21,7 +21,8 @@ const pkgManifest = {
   dependencies: packageJson.dependencies,
   files: ['/**/!(*.tsbuildinfo)'],
   bin: {
-    'wsopcua-schema-gen': './bin/wsopcua-schema-gen.js',
+    // no leading "./": npm normalizes bin paths and warns about any it has to change
+    'wsopcua-schema-gen': 'bin/wsopcua-schema-gen.js',
   },
   exports: generatAlias.createExports(),
 };
