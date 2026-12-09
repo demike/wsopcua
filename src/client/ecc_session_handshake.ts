@@ -36,8 +36,32 @@ export interface SessionEphemeralKey {
   policyUri: string;
   /** Server ephemeral x||y public key (zero-padded big-endian). */
   publicKey: Uint8Array;
-  /** Set once consumed by an EccEncryptedSecret (servers reject reuse). */
+  /**
+   * Set once an ActivateSession carrying an EccEncryptedSecret built with this
+   * key succeeded: servers reject reuse after a successful activation, but keep
+   * the key valid after a rejected one (Part 6 §6.8.2), so a failed activation
+   * can be retried with the same key.
+   */
   used: boolean;
+}
+
+/** The server EphemeralKey each ECC-protected user token was encrypted for. */
+const tokenEphemeralKeys = new WeakMap<object, SessionEphemeralKey>();
+
+/** Remember which server EphemeralKey protects the secret of a user token. */
+export function bindEccEphemeralKey(token: object, key: SessionEphemeralKey): void {
+  tokenEphemeralKeys.set(token, key);
+}
+
+/**
+ * Mark the server EphemeralKey behind a user token as consumed. Call it only
+ * once the ActivateSession carrying the token succeeded.
+ */
+export function markEccEphemeralKeyConsumed(token: object | null | undefined): void {
+  const key = token ? tokenEphemeralKeys.get(token) : undefined;
+  if (key) {
+    key.used = true;
+  }
 }
 
 /** Request direction: advertise the ECDHPolicyUri for upcoming user tokens. */
@@ -127,10 +151,7 @@ export function sessionEphemeralKeyFor(
  * Record a freshly received server EphemeralKey on the session, replacing any
  * previous (possibly consumed) key for the same policy URI.
  */
-export function storeSessionEphemeralKey(
-  session: ClientSession,
-  key: SessionEphemeralKey
-): void {
+export function storeSessionEphemeralKey(session: ClientSession, key: SessionEphemeralKey): void {
   session.serverEccEphemeralKeys = session.serverEccEphemeralKeys ?? {};
   session.serverEccEphemeralKeys[key.policyUri] = key;
 }
@@ -143,8 +164,9 @@ export interface EccTokenContext {
 }
 
 function secureChannelPolicyOf(session: ClientSession): SecurityPolicy | undefined {
-  return (session as unknown as { _client?: { _secureChannel?: { securityPolicy?: SecurityPolicy } } })
-    ?._client?._secureChannel?.securityPolicy;
+  return (
+    session as unknown as { _client?: { _secureChannel?: { securityPolicy?: SecurityPolicy } } }
+  )?._client?._secureChannel?.securityPolicy;
 }
 
 /** Resolve ECC token context when the *token* policy is ECC, else undefined. */
@@ -188,7 +210,13 @@ export async function protectEccUserTokenSecret(
   client: ClientIdentityForSigning | null | undefined,
   ctx: EccTokenContext,
   secret: Uint8Array
-): Promise<{ envelope: Uint8Array; policyUri: string; encryptionAlgorithm: string }> {
+): Promise<{
+  envelope: Uint8Array;
+  policyUri: string;
+  encryptionAlgorithm: string;
+  /** the server key the secret was built for; consumed only by a successful activation */
+  ephemeralKey: SessionEphemeralKey;
+}> {
   const receiver = sessionEphemeralKeyFor(session, ctx.policyUri);
   if (!receiver) {
     throw new Error(
@@ -235,7 +263,12 @@ export async function protectEccUserTokenSecret(
     signingPrivateKey: await privateKey.getSignKey(ctx.params.hash, signatureUri),
     signingCertificate: client?.getCertificateChain?.() ?? client?.getCertificate?.() ?? undefined,
   });
-  // Servers reject EphemeralKey reuse after a successful activation.
-  receiver.used = true;
-  return { envelope, policyUri: ctx.policyUri, encryptionAlgorithm: ctx.factory.asymmetricEncryptionAlgorithm };
+  // The key is not consumed yet: servers reject reuse only after a successful
+  // activation, so the caller marks it once ActivateSession succeeds.
+  return {
+    envelope,
+    policyUri: ctx.policyUri,
+    encryptionAlgorithm: ctx.factory.asymmetricEncryptionAlgorithm,
+    ephemeralKey: receiver,
+  };
 }

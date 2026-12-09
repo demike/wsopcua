@@ -16,6 +16,7 @@ import { UserTokenType } from '../generated/UserTokenType';
 import { EndpointDescription } from '../generated/EndpointDescription';
 import { UserTokenPolicy } from '../generated/UserTokenPolicy';
 import { ActivateSessionResponse } from '../generated/ActivateSessionResponse';
+import { ServiceFault } from '../generated/ServiceFault';
 import { ResponseHeader } from '../generated/ResponseHeader';
 import { StatusCodes } from '../constants/raw_status_codes';
 import { SignatureData } from '../generated/SignatureData';
@@ -207,8 +208,8 @@ describe('ECC user token protection (§6.8.3)', () => {
       password
     );
     expect(encryptionAlgorithm).toBe('http://www.w3.org/2001/04/xmlenc#ecdh-es');
-    // the session key is consumed
-    expect(sessionEphemeralKeyFor(session, ECC_URI)?.used).toBe(true);
+    // only a successful activation consumes the session key
+    expect(sessionEphemeralKeyFor(session, ECC_URI)?.used).toBe(false);
     // server side: parse + unprotect with the session ephemeral private key
     const parsed = parseEccEncryptedSecret(envelope, EccNistP256_Params);
     expect(parsed.policyUri).toBe(ECC_URI);
@@ -244,6 +245,10 @@ describe('ECC user token protection (§6.8.3)', () => {
       ECC_URI
     )!;
     await protectEccUserTokenSecret(session, client, ctx, new TextEncoder().encode('first'));
+    // building a secret alone does not consume the key (the activation may fail) ...
+    await protectEccUserTokenSecret(session, client, ctx, new TextEncoder().encode('again'));
+    // ... a successful activation does
+    session.serverEccEphemeralKeys![ECC_URI].used = true;
     await expect(
       protectEccUserTokenSecret(session, client, ctx, new TextEncoder().encode('second'))
     ).rejects.toThrow(/already consumed/);
@@ -428,6 +433,114 @@ describe('ECC session wiring in OPCUAClient', () => {
       receiverPrivateKey: seedServer.privateKey,
     });
     expect(opened.secret).toEqual(tokenData);
+  });
+
+  async function seedSession(client: OPCUAClient) {
+    const session = new ClientSession(client);
+    session.serverCertificate = eccFixtureCertDer('P-256');
+    session.serverNonce = new Uint8Array(32).map((_, i) => i);
+    const seedServer = await generateEphemeralKeyPair('P-256');
+    storeSessionEphemeralKey(session, {
+      policyUri: ECC_URI,
+      publicKey: await exportEphemeralPublicKey(seedServer.publicKey, 'P-256'),
+      used: false,
+    });
+    return { session, seedServer };
+  }
+
+  function activate(client: OPCUAClient, session: ClientSession, password: string) {
+    return new Promise<Error | null>((resolve) =>
+      (client as any)._activateSession(
+        session,
+        { userIdentityInfo: { userName: 'alice', password } },
+        (e: Error | null) => resolve(e)
+      )
+    );
+  }
+
+  function rejectedActivation(additionalHeader?: AdditionalParametersType) {
+    return new ServiceFault({
+      responseHeader: new ResponseHeader({
+        serviceResult: StatusCodes.BadUserAccessDenied,
+        additionalHeader,
+      }),
+    });
+  }
+
+  it('retries a rejected activation with the same server key (CCRD-12611)', async () => {
+    const client = makeEccClient();
+    const { session, seedServer } = await seedSession(client);
+
+    const requests: any[] = [];
+    vi.spyOn(session, 'performMessageTransaction').mockImplementation(
+      (request: any, callback: any) => {
+        requests.push(request);
+        if (requests.length === 1) {
+          // wrong password: no fresh key in the fault
+          callback(new Error('BadUserAccessDenied'), rejectedActivation());
+        } else {
+          callback(null, respondWithEphemeralKey(new Uint8Array(64).fill(7)));
+        }
+      }
+    );
+
+    expect(await activate(client, session, 'wrong')).toBeInstanceOf(Error);
+    // the rejected activation left the key usable
+    expect(sessionEphemeralKeyFor(session, ECC_URI)?.used).toBe(false);
+
+    expect(await activate(client, session, 'wonderland')).toBeNull();
+    expect(requests).toHaveLength(2);
+    // the retry was encrypted for the same (still valid) server key
+    const opened = await unprotectEccSecret(requests[1].userIdentityToken.password, {
+      params: EccNistP256_Params,
+      receiverPrivateKey: seedServer.privateKey,
+    });
+    expect(new TextDecoder().decode(opened.secret)).toBe('wonderland');
+    expect(sessionEphemeralKeyFor(session, ECC_URI)?.publicKey).toEqual(
+      new Uint8Array(64).fill(7)
+    );
+  });
+
+  it('uses a fresh server key carried by a rejected activation', async () => {
+    const client = makeEccClient();
+    const { session } = await seedSession(client);
+    const fresh = await generateEphemeralKeyPair('P-256');
+    const freshPub = await exportEphemeralPublicKey(fresh.publicKey, 'P-256');
+    vi.spyOn(session, 'performMessageTransaction').mockImplementation(
+      (_request: any, callback: any) => {
+        const ok = respondWithEphemeralKey(freshPub);
+        callback(
+          new Error('BadUserAccessDenied'),
+          rejectedActivation(ok.responseHeader.additionalHeader as AdditionalParametersType)
+        );
+      }
+    );
+
+    expect(await activate(client, session, 'wrong')).toBeInstanceOf(Error);
+    expect(sessionEphemeralKeyFor(session, ECC_URI)?.publicKey).toEqual(freshPub);
+    expect(sessionEphemeralKeyFor(session, ECC_URI)?.used).toBe(false);
+  });
+
+  it('consumes the server key on success when no fresh key is returned', async () => {
+    const client = makeEccClient();
+    const { session } = await seedSession(client);
+    vi.spyOn(session, 'performMessageTransaction').mockImplementation(
+      (_request: any, callback: any) => {
+        callback(
+          null,
+          new ActivateSessionResponse({
+            responseHeader: new ResponseHeader({ serviceResult: StatusCodes.Good }),
+            serverNonce: new Uint8Array(32),
+          })
+        );
+      }
+    );
+
+    expect(await activate(client, session, 'wonderland')).toBeNull();
+    expect(sessionEphemeralKeyFor(session, ECC_URI)?.used).toBe(true);
+    // the next identity change fails loudly instead of reusing the key
+    const err = await activate(client, session, 'wonderland');
+    expect(err?.message).toMatch(/already consumed/);
   });
 
   it('surfaces token protection failures through the activation callback', async () => {
