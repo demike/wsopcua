@@ -62,7 +62,9 @@ import { concatArrayBuffers } from '../basic-types/array';
 import { OPCUAClientOptions } from '../common/client_options';
 import {
   setEcdhPolicyUriHeader,
+  bindEccEphemeralKey,
   eccTokenContextFor,
+  markEccEphemeralKeyConsumed,
   parseEccSessionEphemeralKey,
   protectEccUserTokenSecret,
   storeSessionEphemeralKey,
@@ -565,6 +567,14 @@ export class OPCUAClient extends OPCUAClientBase {
         if (activateEccPolicy) {
           setEcdhPolicyUriHeader(request.requestHeader, activateEccPolicy);
         }
+        const storeActivateEphemeralKey = (
+          additionalHeader: Parameters<typeof parseEccSessionEphemeralKey>[0]
+        ) => {
+          const activateEphemeral = parseEccSessionEphemeralKey(additionalHeader, activateEccPolicy);
+          if (activateEphemeral) {
+            storeSessionEphemeralKey(session, activateEphemeral);
+          }
+        };
 
         session.performMessageTransaction(request, (err1, response) => {
           // a service result of Good severity is a successful activation, also when it is not
@@ -586,15 +596,11 @@ export class OPCUAClient extends OPCUAClientBase {
             session.serverNonce = response.serverNonce ?? undefined;
             // TODO: session.lastResponseReceivedTime = Date.now();
 
-            // Part 6 §6.8.2: a successful activation may carry a fresh server
-            // session EphemeralKey for the *next* user token.
-            const activateEphemeral = parseEccSessionEphemeralKey(
-              response.responseHeader.additionalHeader,
-              activateEccPolicy
-            );
-            if (activateEphemeral) {
-              storeSessionEphemeralKey(session, activateEphemeral);
-            }
+            // Part 6 §6.8.2: the server rejects the EphemeralKey once an
+            // activation succeeded with it ...
+            markEccEphemeralKeyConsumed(userIdentityToken);
+            // ... and the response may carry a fresh one for the *next* user token.
+            storeActivateEphemeralKey(response.responseHeader?.additionalHeader);
 
             // remember the identity so that the session can be re-activated on
             // a new SecureChannel without changing its UserTokenType
@@ -604,6 +610,11 @@ export class OPCUAClient extends OPCUAClientBase {
             session.emit('session_activated');
             return callback(null, session);
           } else {
+            // A rejected activation (e.g. BadUserAccessDenied) leaves the server
+            // EphemeralKey usable (Part 6 §6.8.2 forbids reuse only after a
+            // successful activation), so the identity change can be retried.
+            // Prefer a fresh key if the fault carries one.
+            storeActivateEphemeralKey(response?.responseHeader?.additionalHeader);
             err1 = err1 || new Error(String(serviceResult));
             session.client = _old_client;
             return callback(err1);
@@ -1179,18 +1190,20 @@ async function createUserNameIdentityToken(
   // not RSA-wrapped: fresh sender ephemeral key + session server key.
   const eccCtx = eccTokenContextFor(session, userTokenPolicy.securityPolicyUri);
   if (eccCtx) {
-    const { envelope, encryptionAlgorithm } = await protectEccUserTokenSecret(
+    const { envelope, encryptionAlgorithm, ephemeralKey } = await protectEccUserTokenSecret(
       session,
       session.client ?? undefined,
       eccCtx,
       passwordArray
     );
-    return new UserNameIdentityToken({
+    const eccToken = new UserNameIdentityToken({
       encryptionAlgorithm,
       password: envelope,
       policyId: userTokenPolicy.policyId,
       userName: userName,
     });
+    bindEccEphemeralKey(eccToken, ephemeralKey);
+    return eccToken;
   }
 
   identityToken = new UserNameIdentityToken({
@@ -1308,17 +1321,19 @@ async function createIssuedIdentityToken(
   // ECC tokens use EccEncryptedSecret (Part 6 §6.8.3), like UserName tokens.
   const eccCtx = eccTokenContextFor(session, userTokenPolicy.securityPolicyUri);
   if (eccCtx) {
-    const { envelope, encryptionAlgorithm } = await protectEccUserTokenSecret(
+    const { envelope, encryptionAlgorithm, ephemeralKey } = await protectEccUserTokenSecret(
       session,
       session.client ?? undefined,
       eccCtx,
       tokenData
     );
-    return new IssuedIdentityToken({
+    const eccToken = new IssuedIdentityToken({
       encryptionAlgorithm,
       tokenData: envelope,
       policyId: userTokenPolicy.policyId,
     });
+    bindEccEphemeralKey(eccToken, ephemeralKey);
+    return eccToken;
   }
 
   identityToken = new IssuedIdentityToken({
